@@ -921,7 +921,9 @@ export function DiagramCanvas({
                   const node = event.target;
                   const width = Math.max(40, Math.min(CANVAS_WIDTH, shape.width * node.scaleX()));
                   const height = Math.max(40, Math.min(MAX_CANVAS_HEIGHT, shape.height * node.scaleY()));
-                  const nextShape = { ...shape, x: node.x() - width / 2, y: node.y() - height / 2, width, height, rotation: node.rotation() };
+                  const x = Math.max(0, Math.min(CANVAS_WIDTH - width, node.x() - width / 2));
+                  const y = Math.max(0, Math.min(MAX_CANVAS_HEIGHT - height, node.y() - height / 2));
+                  const nextShape = { ...shape, x, y, width, height, rotation: node.rotation() };
                   node.scaleX(1); node.scaleY(1); updateShape(shape.id, nextShape);
                 }}
               >

@@ -462,7 +462,7 @@ function TopicCard({
   // "when I add a block it always goes to the end").
   const [focusColumnId, setFocusColumnId] = useState<string | null>(null);
 
-  function commit(blocks: ArticleRow[], focusOnColumnId?: string) {
+  function commit(blocks: ArticleRow[], focusOnColumnId?: string, onSuccess?: () => void) {
     // Set BEFORE calling mutate, not inside onSuccess — react-query calls
     // the hook-level onSuccess (which writes the new blocks into the
     // query cache, the thing that actually mounts the new column) and
@@ -473,15 +473,18 @@ function TopicCard({
     // (real bug caught live: the mount-only focus effect below always
     // saw shouldFocus=false with the onSuccess-based version).
     if (focusOnColumnId) setFocusColumnId(focusOnColumnId);
-    updateTopic.mutate({
-      id: topic.id,
-      body: {
-        name: topic.name,
-        section: topic.section,
-        blocks,
-        scope_target_role_ids: topic.scope_target_role_ids,
+    updateTopic.mutate(
+      {
+        id: topic.id,
+        body: {
+          name: topic.name,
+          section: topic.section,
+          blocks,
+          scope_target_role_ids: topic.scope_target_role_ids,
+        },
       },
-    });
+      { onSuccess },
+    );
   }
 
   function addRow(type: ArticleColumnType) {
@@ -506,13 +509,15 @@ function TopicCard({
     );
   }
 
-  function saveColumn(rowId: string, updated: ArticleColumn) {
+  function saveColumn(rowId: string, updated: ArticleColumn, onSuccess?: () => void) {
     commit(
       topic.blocks.map((row) =>
         row.id === rowId
           ? { ...row, columns: row.columns.map((c) => (c.id === updated.id ? updated : c)) }
           : row,
       ),
+      undefined,
+      onSuccess,
     );
   }
 
@@ -640,7 +645,7 @@ function TopicCard({
                 onInsertBelow={(type) => insertRowAfter(row.id, type)}
                 onRemoveRow={() => setRemoveTarget({ kind: "row", row })}
                 onRemoveColumn={(column) => setRemoveTarget({ kind: "column", rowId: row.id, column })}
-                onSaveColumn={(column) => saveColumn(row.id, column)}
+                onSaveColumn={(column, onSuccess) => saveColumn(row.id, column, onSuccess)}
                 isSaving={updateTopic.isPending}
                 focusColumnId={focusColumnId}
                 onFocusHandled={() => setFocusColumnId(null)}
@@ -781,7 +786,7 @@ function ArticleRowCard({
   onInsertBelow: (type: ArticleColumnType) => void;
   onRemoveRow: () => void;
   onRemoveColumn: (column: ArticleColumn) => void;
-  onSaveColumn: (column: ArticleColumn) => void;
+  onSaveColumn: (column: ArticleColumn, onSuccess?: () => void) => void;
   isSaving: boolean;
   focusColumnId: string | null;
   onFocusHandled: () => void;
@@ -868,7 +873,7 @@ function ArticleColumnCard({
   articleLinkOptions: InterviewTopic[];
   canRemoveIndividually: boolean;
   onRemove: () => void;
-  onSave: (updated: ArticleColumn) => void;
+  onSave: (updated: ArticleColumn, onSuccess?: () => void) => void;
   isSaving: boolean;
   shouldFocus: boolean;
   onFocusHandled: () => void;
@@ -921,8 +926,7 @@ function ArticleColumnCard({
   }
 
   function save() {
-    onSave(draft);
-    setIsEditing(false);
+    onSave(draft, () => setIsEditing(false));
   }
 
   function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -1064,6 +1068,7 @@ function ArticleColumnCard({
               <Button
                 variant="ghost"
                 size="sm"
+                disabled={isSaving}
                 onClick={() => {
                   void (async () => {
                     if (await confirmDiscardColumn()) setIsEditing(false);
