@@ -3139,7 +3139,12 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "rectangle" | "ellipse" | "circle" | "triangle" | "diamond" | "pentagon" | "hexagon";
+            kind: "rectangle" | "ellipse" | "circle" | "triangle" | "diamond" | "pentagon" | "hexagon" | "icon";
+            /**
+             * Icon Name
+             * @enum {string}
+             */
+            icon_name?: "award" | "badge-check" | "book-open" | "briefcase" | "building-2" | "calendar-days" | "check" | "circle-help" | "clock-3" | "code-2" | "compass" | "file-text" | "flag" | "globe-2" | "graduation-cap" | "heart" | "home" | "layers" | "lightbulb" | "link" | "map-pin" | "megaphone" | "message-circle" | "network" | "rocket" | "search" | "shield-check" | "star" | "target" | "trending-up" | "trophy" | "user-round" | "users-round" | "wrench" | "zap" | null;
             /** X */
             x: number;
             /** Y */

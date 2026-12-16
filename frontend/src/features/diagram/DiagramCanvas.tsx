@@ -2,9 +2,19 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Arrow, Circle, Ellipse, Group, Layer, Line, Rect, Shape, Stage, Text, Transformer } from "react-konva";
 import { createPortal } from "react-dom";
 import type Konva from "konva";
+import {
+  Award, BadgeCheck, BookOpen, Briefcase, Building2, CalendarDays, Check, CircleHelp, Clock3,
+  Code2, Compass, FileText, Flag, Globe2, GraduationCap, Heart, Home, Layers, Lightbulb, Link,
+  MapPin, Megaphone, MessageCircle, Network, Rocket, Search, ShieldCheck, Star, Target,
+  TrendingUp, Trophy, UserRound, UsersRound, Wrench, Zap,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { RichTextEditor, RICH_TEXT_CONTENT_CLASSES } from "@bcmaharana/ui-kit";
+import { Dialog } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { linkifyPlainUrls } from "@/lib/linkify-plain-urls";
-import type { DiagramConnector, DiagramDocument, DiagramDocumentInput, DiagramLine, DiagramShape, DiagramShapeKind } from "./diagram-types";
+import { DIAGRAM_ICON_NAMES } from "./diagram-types";
+import type { DiagramConnector, DiagramDocument, DiagramDocumentInput, DiagramIconName, DiagramLine, DiagramShape, DiagramShapeKind } from "./diagram-types";
 
 const CANVAS_WIDTH = 1600;
 const MAX_CANVAS_HEIGHT = 10000;
@@ -12,6 +22,21 @@ type LineTool = "line" | "start-arrow" | "end-arrow" | "both-arrows";
 type SelectedItem = { kind: "shape" | "connector" | "line"; id: string } | null;
 type EndpointSnap = { x: number; y: number; shapeId: string; anchorX: number; anchorY: number; distance: number };
 type LinePreview = Pick<DiagramLine, "x1" | "y1" | "x2" | "y2" | "start_shape_id" | "start_anchor_x" | "start_anchor_y" | "end_shape_id" | "end_anchor_x" | "end_anchor_y">;
+
+const ICON_COMPONENTS: Record<DiagramIconName, LucideIcon> = {
+  award: Award, "badge-check": BadgeCheck, "book-open": BookOpen, briefcase: Briefcase,
+  "building-2": Building2, "calendar-days": CalendarDays, check: Check, "circle-help": CircleHelp,
+  "clock-3": Clock3, "code-2": Code2, compass: Compass, "file-text": FileText, flag: Flag,
+  "globe-2": Globe2, "graduation-cap": GraduationCap, heart: Heart, home: Home, layers: Layers,
+  lightbulb: Lightbulb, link: Link, "map-pin": MapPin, megaphone: Megaphone,
+  "message-circle": MessageCircle, network: Network, rocket: Rocket, search: Search,
+  "shield-check": ShieldCheck, star: Star, target: Target, "trending-up": TrendingUp,
+  trophy: Trophy, "user-round": UserRound, "users-round": UsersRound, wrench: Wrench, zap: Zap,
+};
+
+function iconLabel(name: DiagramIconName): string {
+  return name.split("-").map((part) => part === "2" || part === "3" ? part : `${part[0]!.toUpperCase()}${part.slice(1)}`).join(" ");
+}
 
 function copyDocument(document: DiagramDocument): DiagramDocument {
   return structuredClone(document);
@@ -83,7 +108,7 @@ function orderLineEndpoints<T extends LinePreview>(line: T): T {
 }
 
 function shapeOutline(shape: DiagramShape): [number, number][] {
-  if (shape.kind === "rectangle") return [[0, 0], [shape.width, 0], [shape.width, shape.height], [0, shape.height]];
+  if (shape.kind === "rectangle" || shape.kind === "icon") return [[0, 0], [shape.width, 0], [shape.width, shape.height], [0, shape.height]];
   if (shape.kind === "ellipse" || shape.kind === "circle") {
     return Array.from({ length: 64 }, (_, index) => {
       const angle = (index * 2 * Math.PI) / 64;
@@ -216,6 +241,21 @@ function makeShape(kind: DiagramShapeKind, index: number): DiagramShape {
   };
 }
 
+function makeIcon(name: DiagramIconName, index: number): DiagramShape {
+  const shape = makeShape("rectangle", index);
+  return {
+    ...shape,
+    kind: "icon",
+    icon_name: name,
+    width: 88,
+    height: 88,
+    text: "",
+    fill: "#ffffff",
+    stroke: "#ffffff",
+    stroke_width: 2,
+  };
+}
+
 function rotatePoint(x: number, y: number, degrees: number): [number, number] {
   const radians = (degrees * Math.PI) / 180;
   return [x * Math.cos(radians) - y * Math.sin(radians), x * Math.sin(radians) + y * Math.cos(radians)];
@@ -246,7 +286,7 @@ function boundaryPoint(shape: DiagramShape, toward: DiagramShape): [number, numb
     distance = 1 / Math.sqrt((dx * dx) / (hw * hw) + (dy * dy) / (hh * hh));
   } else if (shape.kind === "diamond") {
     distance = 1 / (Math.abs(dx) / hw + Math.abs(dy) / hh);
-  } else if (shape.kind !== "rectangle") {
+  } else if (shape.kind !== "rectangle" && shape.kind !== "icon") {
     const vertices: [number, number][] = shape.kind === "triangle"
       ? [[0, -hh], [hw, hh], [-hw, hh]]
       : Array.from({ length: shape.kind === "pentagon" ? 5 : 6 }, (_, index) => {
@@ -265,6 +305,9 @@ function boundaryPoint(shape: DiagramShape, toward: DiagramShape): [number, numb
 }
 
 function ShapeDrawing({ shape }: { shape: DiagramShape }) {
+  if (shape.kind === "icon") {
+    return <Rect width={shape.width} height={shape.height} fill="#ffffff" opacity={0.001} />;
+  }
   const common = { fill: shape.fill, stroke: shape.stroke, strokeWidth: shape.stroke_width, lineJoin: "round" as const };
   if (shape.kind === "rectangle") return <Rect width={shape.width} height={shape.height} cornerRadius={5} {...common} />;
   if (shape.kind === "ellipse" || shape.kind === "circle") return <Ellipse x={shape.width / 2} y={shape.height / 2} radiusX={shape.width / 2} radiusY={shape.height / 2} {...common} />;
@@ -307,6 +350,8 @@ export function DiagramCanvas({
   const [linePreview, setLinePreview] = useState<LinePreview | null>(null);
   const [snapPreview, setSnapPreview] = useState<{ x: number; y: number } | null>(null);
   const [hasCopiedShape, setHasCopiedShape] = useState(false);
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [iconSearch, setIconSearch] = useState("");
   const [viewportWidth, setViewportWidth] = useState(CANVAS_WIDTH);
   const [readOnlyZoom, setReadOnlyZoom] = useState(1);
   const [editingShapeId, setEditingShapeId] = useState<string | null>(null);
@@ -411,6 +456,18 @@ export function DiagramCanvas({
     setSelectedLineIds([]);
     setSelectedConnectorIds([]);
     setLineTool(null);
+  }
+
+  function addIcon(name: DiagramIconName) {
+    const shape = makeIcon(name, documentRef.current.shapes.length);
+    commit({ ...documentRef.current, shapes: [...documentRef.current.shapes, shape] });
+    setSelected({ kind: "shape", id: shape.id });
+    setSelectedShapeIds([shape.id]);
+    setSelectedLineIds([]);
+    setSelectedConnectorIds([]);
+    setLineTool(null);
+    setIconPickerOpen(false);
+    setIconSearch("");
   }
 
   function copySelectedShape() {
@@ -714,6 +771,7 @@ export function DiagramCanvas({
                 {kind === "ellipse" ? "Oval" : kind}
               </button>
             ))}
+            <button type="button" onClick={() => setIconPickerOpen(true)} className="rounded border border-border px-2 py-1 text-xs hover:bg-muted">Add icon</button>
             {([
               ["line", "Line"], ["start-arrow", "Left arrow"], ["end-arrow", "Right arrow"], ["both-arrows", "Both arrows"],
             ] as const).map(([tool, label]) => (
@@ -734,17 +792,22 @@ export function DiagramCanvas({
           {lineTool && <p className="text-xs text-muted-foreground">Drag on the canvas to draw a line. Endpoints snap to nearby shape outlines; drag an endpoint away to detach it.</p>}
           {selectedShape && (
             <div className="flex flex-wrap items-center gap-2 rounded border border-border bg-muted/40 p-2">
-              <button type="button" onClick={() => editShapeText(selectedShape)} className="rounded border border-border px-2 py-1 text-xs hover:bg-muted">Edit text</button>
-              <label className="flex items-center gap-1 text-xs">Text color <input aria-label="Shape text color" type="color" value={selectedShape.text_color} onChange={(event) => updateShape(selectedShape.id, { text_color: event.target.value })} /></label>
-              <label className="flex items-center gap-1 text-xs">Font <select aria-label="Shape font family" value={selectedShape.font_family ?? "Arial, Helvetica, sans-serif"} onChange={(event) => updateShape(selectedShape.id, { font_family: event.target.value })} className="h-7 max-w-36 rounded border border-border bg-background px-1"><option value="Arial, Helvetica, sans-serif">Arial</option><option value="Georgia, serif">Georgia</option><option value="'Times New Roman', Times, serif">Times New Roman</option><option value="Verdana, Geneva, sans-serif">Verdana</option><option value="'Courier New', Courier, monospace">Courier New</option><option value="'Trebuchet MS', sans-serif">Trebuchet MS</option><option value="Impact, sans-serif">Impact</option></select></label>
-              <label className="flex items-center gap-1 text-xs">Size <input aria-label="Shape font size" type="number" min={8} max={48} value={selectedShape.font_size} onChange={(event) => updateShape(selectedShape.id, { font_size: Math.max(8, Math.min(48, Number(event.target.value) || 8)) })} className="h-7 w-14 rounded border border-border bg-background px-1" /></label>
-              <button type="button" aria-label="Bold shape text" aria-pressed={selectedShape.bold} onClick={() => updateShape(selectedShape.id, { bold: !selectedShape.bold })} className={`rounded border px-2 py-1 text-xs font-bold ${selectedShape.bold ? "border-accent bg-accent/10" : "border-border hover:bg-muted"}`}>B</button>
-              <button type="button" aria-label="Italic shape text" aria-pressed={selectedShape.italic} onClick={() => updateShape(selectedShape.id, { italic: !selectedShape.italic })} className={`rounded border px-2 py-1 text-xs italic ${selectedShape.italic ? "border-accent bg-accent/10" : "border-border hover:bg-muted"}`}>I</button>
-              <label className="flex items-center gap-1 text-xs">Align <select aria-label="Shape text alignment" value={selectedShape.text_align} onChange={(event) => updateShape(selectedShape.id, { text_align: event.target.value as DiagramShape["text_align"] })} className="h-7 rounded border border-border bg-background px-1"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
-              <label className="flex items-center gap-1 text-xs">Vertical <select aria-label="Shape text vertical alignment" value={selectedShape.text_vertical_align} onChange={(event) => updateShape(selectedShape.id, { text_vertical_align: event.target.value as DiagramShape["text_vertical_align"] })} className="h-7 rounded border border-border bg-background px-1"><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select></label>
-              <label className="flex items-center gap-1 text-xs">Fill <input aria-label="Shape fill color" type="color" value={selectedShape.fill} onChange={(event) => updateShape(selectedShape.id, { fill: event.target.value })} /></label>
-              <label className="flex items-center gap-1 text-xs">Outline <input aria-label="Shape outline color" type="color" value={selectedShape.stroke} onChange={(event) => updateShape(selectedShape.id, { stroke: event.target.value })} /></label>
-              <label className="flex items-center gap-1 text-xs">Width <input aria-label="Outline width" type="number" min={1} max={10} value={selectedShape.stroke_width} onChange={(event) => updateShape(selectedShape.id, { stroke_width: Math.max(1, Math.min(10, Number(event.target.value) || 1)) })} className="h-7 w-14 rounded border border-border bg-background px-1" /></label>
+              {selectedShape.kind === "icon" ? <>
+                <label className="flex items-center gap-1 text-xs">Icon color <input aria-label="Icon color" type="color" value={selectedShape.text_color} onChange={(event) => updateShape(selectedShape.id, { text_color: event.target.value })} /></label>
+                <label className="flex items-center gap-1 text-xs">Stroke <input aria-label="Icon stroke width" type="number" min={1} max={10} value={selectedShape.stroke_width} onChange={(event) => updateShape(selectedShape.id, { stroke_width: Math.max(1, Math.min(10, Number(event.target.value) || 1)) })} className="h-7 w-14 rounded border border-border bg-background px-1" /></label>
+              </> : <>
+                <button type="button" onClick={() => editShapeText(selectedShape)} className="rounded border border-border px-2 py-1 text-xs hover:bg-muted">Edit text</button>
+                <label className="flex items-center gap-1 text-xs">Text color <input aria-label="Shape text color" type="color" value={selectedShape.text_color} onChange={(event) => updateShape(selectedShape.id, { text_color: event.target.value })} /></label>
+                <label className="flex items-center gap-1 text-xs">Font <select aria-label="Shape font family" value={selectedShape.font_family ?? "Arial, Helvetica, sans-serif"} onChange={(event) => updateShape(selectedShape.id, { font_family: event.target.value })} className="h-7 max-w-36 rounded border border-border bg-background px-1"><option value="Arial, Helvetica, sans-serif">Arial</option><option value="Georgia, serif">Georgia</option><option value="'Times New Roman', Times, serif">Times New Roman</option><option value="Verdana, Geneva, sans-serif">Verdana</option><option value="'Courier New', Courier, monospace">Courier New</option><option value="'Trebuchet MS', sans-serif">Trebuchet MS</option><option value="Impact, sans-serif">Impact</option></select></label>
+                <label className="flex items-center gap-1 text-xs">Size <input aria-label="Shape font size" type="number" min={8} max={48} value={selectedShape.font_size} onChange={(event) => updateShape(selectedShape.id, { font_size: Math.max(8, Math.min(48, Number(event.target.value) || 8)) })} className="h-7 w-14 rounded border border-border bg-background px-1" /></label>
+                <button type="button" aria-label="Bold shape text" aria-pressed={selectedShape.bold} onClick={() => updateShape(selectedShape.id, { bold: !selectedShape.bold })} className={`rounded border px-2 py-1 text-xs font-bold ${selectedShape.bold ? "border-accent bg-accent/10" : "border-border hover:bg-muted"}`}>B</button>
+                <button type="button" aria-label="Italic shape text" aria-pressed={selectedShape.italic} onClick={() => updateShape(selectedShape.id, { italic: !selectedShape.italic })} className={`rounded border px-2 py-1 text-xs italic ${selectedShape.italic ? "border-accent bg-accent/10" : "border-border hover:bg-muted"}`}>I</button>
+                <label className="flex items-center gap-1 text-xs">Align <select aria-label="Shape text alignment" value={selectedShape.text_align} onChange={(event) => updateShape(selectedShape.id, { text_align: event.target.value as DiagramShape["text_align"] })} className="h-7 rounded border border-border bg-background px-1"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+                <label className="flex items-center gap-1 text-xs">Vertical <select aria-label="Shape text vertical alignment" value={selectedShape.text_vertical_align} onChange={(event) => updateShape(selectedShape.id, { text_vertical_align: event.target.value as DiagramShape["text_vertical_align"] })} className="h-7 rounded border border-border bg-background px-1"><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select></label>
+                <label className="flex items-center gap-1 text-xs">Fill <input aria-label="Shape fill color" type="color" value={selectedShape.fill} onChange={(event) => updateShape(selectedShape.id, { fill: event.target.value })} /></label>
+                <label className="flex items-center gap-1 text-xs">Outline <input aria-label="Shape outline color" type="color" value={selectedShape.stroke} onChange={(event) => updateShape(selectedShape.id, { stroke: event.target.value })} /></label>
+                <label className="flex items-center gap-1 text-xs">Width <input aria-label="Outline width" type="number" min={1} max={10} value={selectedShape.stroke_width} onChange={(event) => updateShape(selectedShape.id, { stroke_width: Math.max(1, Math.min(10, Number(event.target.value) || 1)) })} className="h-7 w-14 rounded border border-border bg-background px-1" /></label>
+              </>}
               <label className="flex items-center gap-1 text-xs">Rotation <input aria-label="Shape rotation" type="number" min={-180} max={180} value={selectedShape.rotation} onChange={(event) => updateShape(selectedShape.id, { rotation: Math.max(-180, Math.min(180, Number(event.target.value) || 0)) })} className="h-7 w-16 rounded border border-border bg-background px-1" /></label>
             </div>
           )}
@@ -828,7 +891,7 @@ export function DiagramCanvas({
                 offsetX={shape.width / 2} offsetY={shape.height / 2} rotation={shape.rotation}
                 draggable={!readOnly && !lineTool}
                 onClick={(event) => !readOnly && onShapeClick(shape.id, (event.evt as MouseEvent).shiftKey)} onTap={(event) => !readOnly && onShapeClick(shape.id, (event.evt as MouseEvent).shiftKey)}
-                onDblClick={() => editShapeText(shape)} onDblTap={() => editShapeText(shape)}
+                onDblClick={() => shape.kind !== "icon" && editShapeText(shape)} onDblTap={() => shape.kind !== "icon" && editShapeText(shape)}
                 onDragStart={() => { dragBeforeRef.current = copyDocument(documentRef.current); }}
                 onDragMove={(event) => {
                   const before = dragBeforeRef.current ?? documentRef.current;
@@ -863,7 +926,7 @@ export function DiagramCanvas({
                 }}
               >
                 <ShapeDrawing shape={shape} />
-                {!shape.text_html && <Text x={10} y={10} width={shape.width - 20} height={shape.height - 20} text={shape.text} align={shape.text_align} verticalAlign={shape.text_vertical_align} fontSize={shape.font_size} fontFamily={shape.font_family} fontStyle={`${shape.bold ? "bold" : ""}${shape.italic ? " italic" : ""}`.trim() || "normal"} lineHeight={1.2} fill={shape.text_color} wrap="word" listening={false} />}
+                {shape.kind !== "icon" && !shape.text_html && <Text x={10} y={10} width={shape.width - 20} height={shape.height - 20} text={shape.text} align={shape.text_align} verticalAlign={shape.text_vertical_align} fontSize={shape.font_size} fontFamily={shape.font_family} fontStyle={`${shape.bold ? "bold" : ""}${shape.italic ? " italic" : ""}`.trim() || "normal"} lineHeight={1.2} fill={shape.text_color} wrap="word" listening={false} />}
               </Group>
             ))}
             {document.lines.map((line) => {
@@ -919,6 +982,13 @@ export function DiagramCanvas({
             {!readOnly && <Transformer ref={transformerRef} rotateEnabled flipEnabled={false} keepRatio={selectedShape?.kind === "circle"} boundBoxFunc={(oldBox, newBox) => newBox.width < 40 || newBox.height < 40 || newBox.width > CANVAS_WIDTH || newBox.height > MAX_CANVAS_HEIGHT ? oldBox : newBox} />}
           </Layer>
         </Stage>
+        {document.shapes.filter((shape) => shape.kind === "icon").map((shape) => {
+          const Icon = ICON_COMPONENTS[shape.icon_name ?? "briefcase"];
+          const iconSize = Math.min(shape.width, shape.height) * 0.72 * stageScale;
+          return <div key={`icon-${shape.id}`} aria-hidden="true" className="pointer-events-none absolute flex items-center justify-center" style={{ left: shape.x * stageScale, top: shape.y * stageScale, width: shape.width * stageScale, height: shape.height * stageScale, transform: `rotate(${shape.rotation}deg)` }}>
+            <Icon size={iconSize} color={shape.text_color} strokeWidth={shape.stroke_width} />
+          </div>;
+        })}
         {document.shapes.filter((shape) => shape.text_html).map((shape) => {
           const scale = stageScale;
           const safeHtml = linkifyPlainUrls(scaleShapeHtmlFontSizes(sanitizeShapeHtml(shape.text_html!), scale));
@@ -930,8 +1000,34 @@ export function DiagramCanvas({
         <RichTextEditor key={editingShape.id} defaultValue={editingText} onChange={setEditingText} placeholder="Type inside this shape…" autoFocus />
         <div className="mt-2 flex justify-end gap-2"><button type="button" className="rounded border px-3 py-1 text-sm" onClick={() => { cancelTextEditRef.current = true; setEditingShapeId(null); }}>Cancel</button><button type="button" className="rounded bg-accent px-3 py-1 text-sm text-white" onClick={finishShapeText}>Save text</button></div>
       </div>, globalThis.document.body)}
+      <Dialog
+        open={iconPickerOpen}
+        onClose={() => { setIconPickerOpen(false); setIconSearch(""); }}
+        title="Add an icon"
+        description="Choose an icon to add it to your diagram. You can resize, rotate, and recolor it."
+        className="max-w-2xl"
+      >
+        <div className="flex flex-col gap-4">
+          <Input
+            aria-label="Search icons"
+            placeholder="Search icons..."
+            value={iconSearch}
+            onChange={(event) => setIconSearch(event.target.value)}
+          />
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
+            {DIAGRAM_ICON_NAMES.filter((name) => iconLabel(name).toLowerCase().includes(iconSearch.trim().toLowerCase())).map((name) => {
+              const Icon = ICON_COMPONENTS[name];
+              return <button key={name} type="button" onClick={() => addIcon(name)} aria-label={`Add ${iconLabel(name)} icon`} className="flex flex-col items-center gap-2 rounded-md border border-border p-3 text-xs hover:border-accent hover:bg-muted">
+                <Icon size={24} aria-hidden="true" />
+                <span>{iconLabel(name)}</span>
+              </button>;
+            })}
+          </div>
+          {DIAGRAM_ICON_NAMES.every((name) => !iconLabel(name).toLowerCase().includes(iconSearch.trim().toLowerCase())) && <p className="text-sm text-muted-foreground">No icons match your search.</p>}
+        </div>
+      </Dialog>
       <ul className="sr-only" aria-label="Diagram contents">
-        {document.shapes.map((shape) => <li key={shape.id}>{shape.kind}: {shape.text || "no text"}</li>)}
+        {document.shapes.map((shape) => <li key={shape.id}>{shape.kind === "icon" ? `${iconLabel(shape.icon_name ?? "briefcase")} icon` : `${shape.kind}: ${shape.text || "no text"}`}</li>)}
         {document.connectors.map((edge) => {
           const source = targetById.get(edge.source_id)?.text || "shape";
           const target = targetById.get(edge.target_id)?.text || "shape";

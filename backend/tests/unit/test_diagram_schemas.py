@@ -44,6 +44,53 @@ def test_diagram_accepts_shapes_and_attached_arrow() -> None:
     assert diagram.connectors[0].arrow is True
 
 
+def test_diagram_accepts_catalog_icon_shapes() -> None:
+    diagram = DiagramDataPayload.model_validate(
+        {
+            "shapes": [
+                {
+                    "id": str(uuid4()),
+                    "kind": "icon",
+                    "icon_name": "briefcase",
+                    "x": 40,
+                    "y": 60,
+                    "width": 88,
+                    "height": 88,
+                }
+            ]
+        }
+    )
+
+    assert diagram.shapes[0].kind == "icon"
+    assert diagram.shapes[0].icon_name == "briefcase"
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        {"kind": "icon"},
+        {"kind": "icon", "icon_name": "not-in-the-catalog"},
+        {"kind": "rectangle", "icon_name": "briefcase"},
+    ],
+)
+def test_diagram_rejects_invalid_icon_shapes(shape: dict[str, str]) -> None:
+    with pytest.raises(ValidationError):
+        DiagramDataPayload.model_validate(
+            {
+                "shapes": [
+                    {
+                        "id": str(uuid4()),
+                        "x": 40,
+                        "y": 60,
+                        "width": 88,
+                        "height": 88,
+                        **shape,
+                    }
+                ]
+            }
+        )
+
+
 def test_diagram_accepts_shapes_larger_than_default_resize_limits() -> None:
     diagram = DiagramDataPayload.model_validate(
         {

@@ -1,8 +1,19 @@
 export type DiagramShapeKind = "rectangle" | "ellipse" | "circle" | "triangle" | "diamond" | "pentagon" | "hexagon";
 
+export const DIAGRAM_ICON_NAMES = [
+  "award", "badge-check", "book-open", "briefcase", "building-2", "calendar-days", "check",
+  "circle-help", "clock-3", "code-2", "compass", "file-text", "flag", "globe-2",
+  "graduation-cap", "heart", "home", "layers", "lightbulb", "link", "map-pin", "megaphone",
+  "message-circle", "network", "rocket", "search", "shield-check", "star", "target",
+  "trending-up", "trophy", "user-round", "users-round", "wrench", "zap",
+] as const;
+
+export type DiagramIconName = (typeof DIAGRAM_ICON_NAMES)[number];
+
 export interface DiagramShape {
   id: string;
-  kind: DiagramShapeKind;
+  kind: DiagramShapeKind | "icon";
+  icon_name?: DiagramIconName | null;
   x: number;
   y: number;
   width: number;

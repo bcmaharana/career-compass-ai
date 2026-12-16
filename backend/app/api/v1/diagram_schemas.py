@@ -9,13 +9,60 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 HexColor = str
 _COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"
+DiagramIconName = Literal[
+    "award",
+    "badge-check",
+    "book-open",
+    "briefcase",
+    "building-2",
+    "calendar-days",
+    "check",
+    "circle-help",
+    "clock-3",
+    "code-2",
+    "compass",
+    "file-text",
+    "flag",
+    "globe-2",
+    "graduation-cap",
+    "heart",
+    "home",
+    "layers",
+    "lightbulb",
+    "link",
+    "map-pin",
+    "megaphone",
+    "message-circle",
+    "network",
+    "rocket",
+    "search",
+    "shield-check",
+    "star",
+    "target",
+    "trending-up",
+    "trophy",
+    "user-round",
+    "users-round",
+    "wrench",
+    "zap",
+]
 
 
 class DiagramShapePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: UUID
-    kind: Literal["rectangle", "ellipse", "circle", "triangle", "diamond", "pentagon", "hexagon"]
+    kind: Literal[
+        "rectangle",
+        "ellipse",
+        "circle",
+        "triangle",
+        "diamond",
+        "pentagon",
+        "hexagon",
+        "icon",
+    ]
+    icon_name: DiagramIconName | None = None
     x: float = Field(ge=0, le=1600)
     y: float = Field(ge=0, le=10000)
     width: float = Field(ge=40, le=1600)
@@ -33,6 +80,12 @@ class DiagramShapePayload(BaseModel):
     fill: HexColor = Field(default="#ffffff", pattern=_COLOR_PATTERN)
     stroke: HexColor = Field(default="#334155", pattern=_COLOR_PATTERN)
     stroke_width: float = Field(default=2, ge=1, le=10)
+
+    @model_validator(mode="after")
+    def validate_icon_name(self) -> DiagramShapePayload:
+        if (self.kind == "icon") != (self.icon_name is not None):
+            raise ValueError("Icon shapes require icon_name; other shapes cannot include it.")
+        return self
 
     @field_validator("text_html")
     @classmethod
