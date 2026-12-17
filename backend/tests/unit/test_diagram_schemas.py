@@ -65,6 +65,37 @@ def test_diagram_accepts_catalog_icon_shapes() -> None:
     assert diagram.shapes[0].icon_name == "briefcase"
 
 
+def test_diagram_accepts_grouped_shapes() -> None:
+    group_id = uuid4()
+    diagram = DiagramDataPayload.model_validate(
+        {
+            "shapes": [
+                {
+                    "id": str(uuid4()),
+                    "group_id": str(group_id),
+                    "kind": "rectangle",
+                    "x": 40,
+                    "y": 60,
+                    "width": 180,
+                    "height": 80,
+                },
+                {
+                    "id": str(uuid4()),
+                    "group_id": str(group_id),
+                    "kind": "icon",
+                    "icon_name": "briefcase",
+                    "x": 240,
+                    "y": 60,
+                    "width": 88,
+                    "height": 88,
+                },
+            ]
+        }
+    )
+
+    assert all(shape.group_id == group_id for shape in diagram.shapes)
+
+
 @pytest.mark.parametrize(
     "shape",
     [

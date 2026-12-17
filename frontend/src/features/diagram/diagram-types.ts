@@ -12,6 +12,7 @@ export type DiagramIconName = (typeof DIAGRAM_ICON_NAMES)[number];
 
 export interface DiagramShape {
   id: string;
+  group_id?: string | null;
   kind: DiagramShapeKind | "icon";
   icon_name?: DiagramIconName | null;
   x: number;

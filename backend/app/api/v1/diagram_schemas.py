@@ -52,6 +52,7 @@ class DiagramShapePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: UUID
+    group_id: UUID | None = None
     kind: Literal[
         "rectangle",
         "ellipse",

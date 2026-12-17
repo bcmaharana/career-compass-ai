@@ -205,6 +205,10 @@ function rectsIntersect(a: { x: number; y: number; width: number; height: number
   return a.x <= b.x + b.width && a.x + a.width >= b.x && a.y <= b.y + b.height && a.y + a.height >= b.y;
 }
 
+function isAdditiveSelection(event: { evt: Event }): boolean {
+  return event.evt instanceof MouseEvent && (event.evt.ctrlKey || event.evt.metaKey || event.evt.shiftKey);
+}
+
 function polylineIntersectsRect(points: number[], rect: { x: number; y: number; width: number; height: number }): boolean {
   for (let index = 0; index + 3 < points.length; index += 2) {
     const x1 = points[index]!; const y1 = points[index + 1]!; const x2 = points[index + 2]!; const y2 = points[index + 3]!;
@@ -499,8 +503,19 @@ export function DiagramCanvas({
     const minY = Math.min(0, ...ys); const maxY = Math.max(0, ...ys);
     const dx = maxX + offset <= CANVAS_WIDTH ? offset : -minX;
     const dy = maxY + offset <= MAX_CANVAS_HEIGHT ? offset : -minY;
+    const copiedGroupCounts = new Map<string, number>();
+    for (const shape of sources.shapes) {
+      if (shape.group_id) copiedGroupCounts.set(shape.group_id, (copiedGroupCounts.get(shape.group_id) ?? 0) + 1);
+    }
+    const pastedGroupIds = new Map(
+      [...copiedGroupCounts]
+        .filter(([, count]) => count > 1)
+        .map(([groupId]) => [groupId, crypto.randomUUID()]),
+    );
     const pastedShapes = sources.shapes.map((shape) => ({
-      ...structuredClone(shape), id: crypto.randomUUID(), x: shape.x + dx, y: shape.y + dy,
+      ...structuredClone(shape),
+      ...(shape.group_id ? { group_id: pastedGroupIds.get(shape.group_id) ?? null } : {}),
+      id: crypto.randomUUID(), x: shape.x + dx, y: shape.y + dy,
     }));
     const idMap = new Map(sources.shapes.map((shape, index) => [shape.id, pastedShapes[index]!.id]));
     const pastedLines = sources.lines.map((line) => {
@@ -610,6 +625,34 @@ export function DiagramCanvas({
     commit(next);
   }
 
+  function finishShapeTransform() {
+    const updatedById = new Map<string, DiagramShape>();
+    for (const id of selectedShapeIds) {
+      const shape = documentRef.current.shapes.find((item) => item.id === id);
+      const node = shapeRefs.current.get(id);
+      if (!shape || !node) continue;
+      const width = Math.max(40, Math.min(CANVAS_WIDTH, shape.width * node.scaleX()));
+      const height = Math.max(40, Math.min(MAX_CANVAS_HEIGHT, shape.height * node.scaleY()));
+      const nextShape = {
+        ...shape,
+        x: Math.max(0, Math.min(CANVAS_WIDTH - width, node.x() - width / 2)),
+        y: Math.max(0, Math.min(MAX_CANVAS_HEIGHT - height, node.y() - height / 2)),
+        width,
+        height,
+        rotation: node.rotation(),
+      };
+      if (node.scaleX() !== 1 || node.scaleY() !== 1 || nextShape.x !== shape.x || nextShape.y !== shape.y || nextShape.rotation !== shape.rotation) {
+        updatedById.set(id, nextShape);
+      }
+      node.scaleX(1);
+      node.scaleY(1);
+    }
+    if (updatedById.size === 0) return;
+    const shapes = documentRef.current.shapes.map((shape) => updatedById.get(shape.id) ?? shape);
+    const lines = shapes.reduce((current, shape) => updatedById.has(shape.id) ? syncAttachedLines(current, shape) : current, documentRef.current.lines);
+    commit({ ...documentRef.current, shapes, lines });
+  }
+
   function removeSelected() {
     if (!selected) return;
     const removedIds = new Set(selectedShapeIds);
@@ -619,6 +662,11 @@ export function DiagramCanvas({
     if (selected.kind === "line") removedLineIds.add(selected.id);
     if (selected.kind === "connector") removedConnectorIds.add(selected.id);
     if (removedIds.size) {
+      const remainingShapes = documentRef.current.shapes.filter((shape) => !removedIds.has(shape.id));
+      const groupCounts = new Map<string, number>();
+      for (const shape of remainingShapes) {
+        if (shape.group_id) groupCounts.set(shape.group_id, (groupCounts.get(shape.group_id) ?? 0) + 1);
+      }
       const lines = documentRef.current.lines.map((line) => ({
         ...line,
         ...(line.start_shape_id && removedIds.has(line.start_shape_id) ? { start_shape_id: null, start_anchor_x: null, start_anchor_y: null } : {}),
@@ -626,7 +674,7 @@ export function DiagramCanvas({
       }));
       commit({
         ...documentRef.current,
-        shapes: documentRef.current.shapes.filter((shape) => !removedIds.has(shape.id)),
+        shapes: remainingShapes.map((shape) => shape.group_id && groupCounts.get(shape.group_id) === 1 ? { ...shape, group_id: null } : shape),
         connectors: documentRef.current.connectors.filter((edge) => !removedConnectorIds.has(edge.id) && !removedIds.has(edge.source_id) && !removedIds.has(edge.target_id)),
         lines: lines.filter((line) => !removedLineIds.has(line.id)),
       });
@@ -686,18 +734,50 @@ export function DiagramCanvas({
   }, [readOnly, selected, selectedShapeIds, selectedLineIds, selectedConnectorIds, hasCopiedShape]);
 
   function onShapeClick(id: string, additive = false) {
+    const clickedShape = documentRef.current.shapes.find((shape) => shape.id === id);
+    const targetIds = clickedShape?.group_id
+      ? documentRef.current.shapes.filter((shape) => shape.group_id === clickedShape.group_id).map((shape) => shape.id)
+      : [id];
     if (!additive) {
-      setSelectedShapeIds([id]);
+      setSelectedShapeIds(targetIds);
       setSelectedLineIds([]); setSelectedConnectorIds([]);
       setSelected({ kind: "shape", id });
       return;
     }
-    const nextIds = selectedShapeIds.includes(id)
-      ? selectedShapeIds.filter((selectedId) => selectedId !== id)
-      : [...selectedShapeIds, id];
+    const removeTarget = targetIds.every((targetId) => selectedShapeIds.includes(targetId));
+    const nextIds = removeTarget
+      ? selectedShapeIds.filter((selectedId) => !targetIds.includes(selectedId))
+      : [...selectedShapeIds, ...targetIds.filter((targetId) => !selectedShapeIds.includes(targetId))];
     setSelectedShapeIds(nextIds);
-    const primaryId = nextIds.includes(id) ? id : nextIds.at(-1);
+    const primaryId = !removeTarget ? id : nextIds.at(-1);
     setSelected(primaryId ? { kind: "shape", id: primaryId } : selectedLineIds.length ? { kind: "line", id: selectedLineIds.at(-1)! } : selectedConnectorIds.length ? { kind: "connector", id: selectedConnectorIds.at(-1)! } : null);
+  }
+
+  function mergeSelectedShapes() {
+    if (selectedShapeIds.length < 2) return;
+    const selectedIds = new Set(selectedShapeIds);
+    const groupId = crypto.randomUUID();
+    commit({
+      ...documentRef.current,
+      shapes: documentRef.current.shapes.map((shape) => selectedIds.has(shape.id) ? { ...shape, group_id: groupId } : shape),
+    });
+  }
+
+  function ungroupSelectedShapes() {
+    const selectedIds = new Set(selectedShapeIds);
+    const selectedGroupIds = new Set(
+      documentRef.current.shapes
+        .filter((shape) => selectedIds.has(shape.id) && shape.group_id)
+        .map((shape) => shape.group_id!),
+    );
+    for (const shape of documentRef.current.shapes) {
+      if (shape.group_id && selectedGroupIds.has(shape.group_id)) selectedIds.add(shape.id);
+    }
+    if (!documentRef.current.shapes.some((shape) => selectedIds.has(shape.id) && shape.group_id)) return;
+    commit({
+      ...documentRef.current,
+      shapes: documentRef.current.shapes.map((shape) => selectedIds.has(shape.id) ? { ...shape, group_id: null } : shape),
+    });
   }
 
   function onLineClick(id: string, additive = false) {
@@ -733,11 +813,13 @@ export function DiagramCanvas({
     const area = { x: Math.min(marquee.x1, marquee.x2), y: Math.min(marquee.y1, marquee.y2), width: Math.abs(marquee.x2 - marquee.x1), height: Math.abs(marquee.y2 - marquee.y1) };
     setMarquee(null);
     if (area.width < 3 && area.height < 3) { setSelected(null); setSelectedShapeIds([]); setSelectedLineIds([]); setSelectedConnectorIds([]); return; }
-    const shapes = documentRef.current.shapes.filter((shape) => {
+    const shapesInArea = documentRef.current.shapes.filter((shape) => {
       const points = shapeOutline(shape).map((point) => shapeLocalToWorld(shape, point));
       const xs = points.map(([x]) => x); const ys = points.map(([, y]) => y);
       return rectsIntersect({ x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }, area);
     });
+    const selectedGroupIds = new Set(shapesInArea.flatMap((shape) => shape.group_id ? [shape.group_id] : []));
+    const shapes = documentRef.current.shapes.filter((shape) => shapesInArea.includes(shape) || (shape.group_id && selectedGroupIds.has(shape.group_id)));
     const lines = documentRef.current.lines.filter((line) => polylineIntersectsRect(linePoints(line), area));
     const shapesById = new Map(documentRef.current.shapes.map((shape) => [shape.id, shape]));
     const connectors = documentRef.current.connectors.filter((edge) => {
@@ -781,6 +863,8 @@ export function DiagramCanvas({
             ))}
             <button type="button" onClick={copySelectedShape} disabled={!selected} className="rounded border border-border px-2 py-1 text-xs disabled:opacity-40">Copy{selected && selectedShapeIds.length + selectedLineIds.length + selectedConnectorIds.length > 1 ? ` (${selectedShapeIds.length + selectedLineIds.length + selectedConnectorIds.length})` : ""}</button>
             <button type="button" onClick={pasteShape} disabled={!hasCopiedShape} className="rounded border border-border px-2 py-1 text-xs disabled:opacity-40">Paste</button>
+            {selectedShapeIds.length > 1 && <button type="button" onClick={mergeSelectedShapes} className="rounded border border-border px-2 py-1 text-xs hover:bg-muted">Merge</button>}
+            {document.shapes.some((shape) => selectedShapeIds.includes(shape.id) && shape.group_id) && <button type="button" onClick={ungroupSelectedShapes} className="rounded border border-border px-2 py-1 text-xs hover:bg-muted">Ungroup</button>}
             <button type="button" onClick={undo} disabled={!undoRef.current.length} className="rounded border border-border px-2 py-1 text-xs disabled:opacity-40">Undo</button>
             <button type="button" onClick={redo} disabled={!redoRef.current.length} className="rounded border border-border px-2 py-1 text-xs disabled:opacity-40">Redo</button>
             {selected && <button type="button" onClick={removeSelected} className="ml-auto rounded border border-border px-2 py-1 text-xs text-destructive">Delete selected</button>}
@@ -876,7 +960,7 @@ export function DiagramCanvas({
               const selectedEdge = selectedConnectorIds.includes(connector.id);
               const midpointX = (sx + tx) / 2; const midpointY = (sy + ty) / 2;
               return (
-                <Group key={connector.id} onClick={(event) => !readOnly && onConnectorClick(connector.id, (event.evt as MouseEvent).shiftKey)} onTap={(event) => !readOnly && onConnectorClick(connector.id, (event.evt as MouseEvent).shiftKey)}>
+                <Group key={connector.id} onClick={(event) => !readOnly && onConnectorClick(connector.id, isAdditiveSelection(event))} onTap={(event) => !readOnly && onConnectorClick(connector.id, isAdditiveSelection(event))}>
                   <Line points={[sx, sy, tx, ty]} stroke="transparent" strokeWidth={22} hitStrokeWidth={22} listening={!readOnly} />
                   <Arrow points={[sx, sy, tx, ty]} stroke={connector.color} fill={connector.color} strokeWidth={connector.stroke_width} pointerLength={10} pointerWidth={10} pointerAtEnding={connector.arrow} hitStrokeWidth={16} />
                   {selectedEdge && <Line points={[sx, sy, tx, ty]} stroke="#2563eb" opacity={0.45} strokeWidth={4} listening={false} />}
@@ -890,12 +974,17 @@ export function DiagramCanvas({
                 x={shape.x + shape.width / 2} y={shape.y + shape.height / 2}
                 offsetX={shape.width / 2} offsetY={shape.height / 2} rotation={shape.rotation}
                 draggable={!readOnly && !lineTool}
-                onClick={(event) => !readOnly && onShapeClick(shape.id, (event.evt as MouseEvent).shiftKey)} onTap={(event) => !readOnly && onShapeClick(shape.id, (event.evt as MouseEvent).shiftKey)}
+                onClick={(event) => !readOnly && onShapeClick(shape.id, isAdditiveSelection(event))} onTap={(event) => !readOnly && onShapeClick(shape.id, isAdditiveSelection(event))}
                 onDblClick={() => shape.kind !== "icon" && editShapeText(shape)} onDblTap={() => shape.kind !== "icon" && editShapeText(shape)}
                 onDragStart={() => { dragBeforeRef.current = copyDocument(documentRef.current); }}
                 onDragMove={(event) => {
                   const before = dragBeforeRef.current ?? documentRef.current;
                   const movingIds = new Set(selectedShapeIds.includes(shape.id) ? selectedShapeIds : [shape.id]);
+                  if (shape.group_id) {
+                    for (const member of before.shapes) {
+                      if (member.group_id === shape.group_id) movingIds.add(member.id);
+                    }
+                  }
                   const movingShapes = before.shapes.filter((item) => movingIds.has(item.id));
                   const minX = Math.min(...movingShapes.map((item) => item.x));
                   const maxX = Math.max(...movingShapes.map((item) => item.x + item.width));
@@ -917,22 +1006,14 @@ export function DiagramCanvas({
                   setLive(next, false);
                 }}
                 onDragEnd={() => { if (dragBeforeRef.current) { undoRef.current.push(dragBeforeRef.current); redoRef.current = []; dragBeforeRef.current = null; onChange?.(documentRef.current); } }}
-                onTransformEnd={(event) => {
-                  const node = event.target;
-                  const width = Math.max(40, Math.min(CANVAS_WIDTH, shape.width * node.scaleX()));
-                  const height = Math.max(40, Math.min(MAX_CANVAS_HEIGHT, shape.height * node.scaleY()));
-                  const x = Math.max(0, Math.min(CANVAS_WIDTH - width, node.x() - width / 2));
-                  const y = Math.max(0, Math.min(MAX_CANVAS_HEIGHT - height, node.y() - height / 2));
-                  const nextShape = { ...shape, x, y, width, height, rotation: node.rotation() };
-                  node.scaleX(1); node.scaleY(1); updateShape(shape.id, nextShape);
-                }}
+                onTransformEnd={finishShapeTransform}
               >
                 <ShapeDrawing shape={shape} />
                 {shape.kind !== "icon" && !shape.text_html && <Text x={10} y={10} width={shape.width - 20} height={shape.height - 20} text={shape.text} align={shape.text_align} verticalAlign={shape.text_vertical_align} fontSize={shape.font_size} fontFamily={shape.font_family} fontStyle={`${shape.bold ? "bold" : ""}${shape.italic ? " italic" : ""}`.trim() || "normal"} lineHeight={1.2} fill={shape.text_color} wrap="word" listening={false} />}
               </Group>
             ))}
             {document.lines.map((line) => {
-              const selectLine = (event: { evt: Event }) => { if (!readOnly) onLineClick(line.id, event.evt instanceof MouseEvent && event.evt.shiftKey); };
+              const selectLine = (event: { evt: Event }) => { if (!readOnly) onLineClick(line.id, isAdditiveSelection(event)); };
               const finishMove = (event: { target: Konva.Node }) => {
                 const dx = Math.max(-Math.min(line.x1, line.x2), Math.min(CANVAS_WIDTH - Math.max(line.x1, line.x2), event.target.x()));
                 const dy = Math.max(-Math.min(line.y1, line.y2), Math.min(MAX_CANVAS_HEIGHT - Math.max(line.y1, line.y2), event.target.y()));
@@ -1037,7 +1118,7 @@ export function DiagramCanvas({
         })}
         {document.lines.map((line) => <li key={line.id}>Line from ({Math.round(line.x1)}, {Math.round(line.y1)}) to ({Math.round(line.x2)}, {Math.round(line.y2)})</li>)}
       </ul>
-      {!readOnly && <p className="text-[11px] text-muted-foreground">Drag on empty canvas space to select objects in an area; Shift-click to add or remove individual objects. Copy/Paste duplicates the selection and preserves its layout. Use Ctrl/⌘+Z to undo.</p>}
+      {!readOnly && <p className="text-[11px] text-muted-foreground">Drag on empty canvas space to select objects in an area; Ctrl/⌘-click or Shift-click to add or remove objects. Merge selected shapes to move and resize them as one; Ungroup keeps the shapes separate again. Copy/Paste duplicates the selection and preserves its layout. Use Ctrl/⌘+Z to undo.</p>}
     </div>
   );
 }
