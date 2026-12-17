@@ -96,6 +96,26 @@ def test_diagram_accepts_grouped_shapes() -> None:
     assert all(shape.group_id == group_id for shape in diagram.shapes)
 
 
+def test_diagram_accepts_more_than_100_shapes() -> None:
+    diagram = DiagramDataPayload.model_validate(
+        {
+            "shapes": [
+                {
+                    "id": str(uuid4()),
+                    "kind": "rectangle",
+                    "x": 40,
+                    "y": 60,
+                    "width": 180,
+                    "height": 80,
+                }
+                for _ in range(106)
+            ]
+        }
+    )
+
+    assert len(diagram.shapes) == 106
+
+
 @pytest.mark.parametrize(
     "shape",
     [
