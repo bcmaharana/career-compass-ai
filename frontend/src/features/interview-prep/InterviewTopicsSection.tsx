@@ -5,6 +5,7 @@ import {
   useInterviewTopics,
   useMoveInterviewTopic,
   useToggleTopicPublic,
+  useUploadTopicDiagramImage,
   useUpdateInterviewTopic,
   useUploadTopicColumnImage,
 } from "@/api/queries/interview-prep";
@@ -48,13 +49,13 @@ import { type Dispatch, type FormEvent, type SetStateAction, useEffect, useRef, 
 
 type InterviewTopic = components["schemas"]["InterviewTopicResponse"];
 type TargetRole = components["schemas"]["TargetRoleResponse"];
-type ArticleRow = components["schemas"]["ArticleBlockPayload"];
-type ArticleColumn = components["schemas"]["ArticleColumnPayload"];
+type ArticleRow = components["schemas"]["ArticleBlockPayload-Input"];
+type ArticleColumn = components["schemas"]["ArticleColumnPayload-Input"];
 type ArticleColumnType = ArticleColumn["type"];
 
 function toApiDiagram(
   diagram: DiagramDocument | null,
-): components["schemas"]["DiagramDataPayload"] | null {
+): components["schemas"]["DiagramDataPayload-Input"] | null {
   if (!diagram) return null;
   return {
     ...diagram,
@@ -71,7 +72,7 @@ const COLUMN_TYPE_LABELS: Record<ArticleColumnType, string> = {
   video_embed: "Video",
   article_link: "Article link",
   external_link: "External link",
-  diagram: "Diagram",
+  diagram: "Diagram / Infographic",
 };
 
 function newColumn(type: ArticleColumnType): ArticleColumn {
@@ -454,6 +455,7 @@ function TopicCard({
   articleLinkOptions: InterviewTopic[];
 }) {
   const updateTopic = useUpdateInterviewTopic(scope);
+  const uploadDiagramImage = useUploadTopicDiagramImage(scope);
   const [removeTarget, setRemoveTarget] = useState<RemoveTarget | null>(null);
   // The column id of a block just added — handed down to that specific
   // ArticleColumnCard once it mounts so it can scroll itself into view
@@ -545,6 +547,38 @@ function TopicCard({
     const next = [...rows];
     [next[index], next[targetIndex]] = [next[targetIndex]!, next[index]!];
     commit(next);
+  }
+
+  async function uploadDiagramColumnImage(
+    column: ArticleColumn,
+    shapeId: string,
+    file: File,
+  ): Promise<string> {
+    const blocks = topic.blocks.map((row) => ({
+      ...row,
+      columns: row.columns.map((existing) => existing.id === column.id ? column : existing),
+    }));
+    await updateTopic.mutateAsync({
+      id: topic.id,
+      body: {
+        name: topic.name,
+        section: topic.section,
+        blocks,
+        scope_target_role_ids: topic.scope_target_role_ids,
+      },
+    });
+    const updated = await uploadDiagramImage.mutateAsync({
+      id: topic.id,
+      columnId: column.id,
+      shapeId,
+      file,
+    });
+    const imageShape = updated.blocks
+      .flatMap((row) => row.columns)
+      .find((item) => item.id === column.id)
+      ?.diagram_data?.shapes?.find((shape) => shape.id === shapeId);
+    if (!imageShape?.image_url) throw new Error("The uploaded image was not returned by the server.");
+    return imageShape.image_url;
   }
 
   return (
@@ -646,6 +680,7 @@ function TopicCard({
                 onRemoveRow={() => setRemoveTarget({ kind: "row", row })}
                 onRemoveColumn={(column) => setRemoveTarget({ kind: "column", rowId: row.id, column })}
                 onSaveColumn={(column, onSuccess) => saveColumn(row.id, column, onSuccess)}
+                onUploadDiagramImage={uploadDiagramColumnImage}
                 isSaving={updateTopic.isPending}
                 focusColumnId={focusColumnId}
                 onFocusHandled={() => setFocusColumnId(null)}
@@ -771,6 +806,7 @@ function ArticleRowCard({
   onRemoveRow,
   onRemoveColumn,
   onSaveColumn,
+  onUploadDiagramImage,
   isSaving,
   focusColumnId,
   onFocusHandled,
@@ -787,6 +823,7 @@ function ArticleRowCard({
   onRemoveRow: () => void;
   onRemoveColumn: (column: ArticleColumn) => void;
   onSaveColumn: (column: ArticleColumn, onSuccess?: () => void) => void;
+  onUploadDiagramImage: (column: ArticleColumn, shapeId: string, file: File) => Promise<string>;
   isSaving: boolean;
   focusColumnId: string | null;
   onFocusHandled: () => void;
@@ -834,6 +871,7 @@ function ArticleRowCard({
             canRemoveIndividually={row.columns.length > 1}
             onRemove={() => onRemoveColumn(column)}
             onSave={onSaveColumn}
+            onUploadDiagramImage={onUploadDiagramImage}
             isSaving={isSaving}
             shouldFocus={focusColumnId === column.id}
             onFocusHandled={onFocusHandled}
@@ -863,6 +901,7 @@ function ArticleColumnCard({
   canRemoveIndividually,
   onRemove,
   onSave,
+  onUploadDiagramImage,
   isSaving,
   shouldFocus,
   onFocusHandled,
@@ -874,6 +913,7 @@ function ArticleColumnCard({
   canRemoveIndividually: boolean;
   onRemove: () => void;
   onSave: (updated: ArticleColumn, onSuccess?: () => void) => void;
+  onUploadDiagramImage: (column: ArticleColumn, shapeId: string, file: File) => Promise<string>;
   isSaving: boolean;
   shouldFocus: boolean;
   onFocusHandled: () => void;
@@ -1003,10 +1043,17 @@ function ArticleColumnCard({
             )}
 
             {draft.type === "diagram" && <>
-              <RichTextEditor defaultValue={draft.html} onChange={(html) => setDraft({ ...draft, html })} placeholder="Add a paragraph to introduce this diagram..." />
+              <RichTextEditor defaultValue={draft.html} onChange={(html) => setDraft({ ...draft, html })} placeholder="Add a paragraph to introduce this infographic..." />
               <DiagramCanvas
                 value={draft.diagram_data}
                 onChange={(diagram_data) => setDraft({ ...draft, diagram_data: toApiDiagram(diagram_data) })}
+                onUploadImage={(diagram, shapeId, file) =>
+                  onUploadDiagramImage(
+                    { ...draft, diagram_data: toApiDiagram(diagram) },
+                    shapeId,
+                    file,
+                  )
+                }
               />
             </>}
 

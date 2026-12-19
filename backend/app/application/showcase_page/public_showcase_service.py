@@ -24,14 +24,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from app.domain.career_profile.repositories import CareerProfileRepository, TargetRoleRepository
-from app.domain.identity.repositories import TenantContextBinder, UserRepository
-from app.domain.interview_prep.entities import InterviewTopic
-from app.domain.interview_prep.repositories import InterviewTopicRepository
 from app.application.showcase_page.showcase_page_service import (
     RESUME_DOWNLOAD_URL_TTL_SECONDS,
     resume_download_filename,
 )
+from app.domain.career_profile.repositories import CareerProfileRepository, TargetRoleRepository
+from app.domain.identity.repositories import TenantContextBinder, UserRepository
+from app.domain.interview_prep.entities import InterviewTopic
+from app.domain.interview_prep.repositories import InterviewTopicRepository
 from app.domain.resume_intelligence.storage import PrivateObjectStorageRepository
 from app.domain.showcase_page.entities import ShowcasePage
 from app.domain.showcase_page.repositories import PublicShareLinkRepository, ShowcasePageRepository
@@ -99,6 +99,9 @@ class PublicArticleView:
     #: non-expiring public-bucket URL persisted on the column itself)
     #: these are resolved fresh on every read and never persisted.
     image_urls: dict[UUID, str] = field(default_factory=dict)
+    #: Fresh presigned URLs for image shapes within diagram columns,
+    #: keyed by the stable column and shape IDs.
+    diagram_image_urls: dict[tuple[UUID, UUID], str] = field(default_factory=dict)
     #: share_key for every `article_link` column (this Article can link
     #: to another one) whose target InterviewTopic is CURRENTLY public —
     #: same "omitted entirely, never a None entry, for anything that
@@ -217,6 +220,7 @@ class PublicShowcaseService:
             return None
 
         image_urls: dict[UUID, str] = {}
+        diagram_image_urls: dict[tuple[UUID, UUID], str] = {}
         article_share_keys: dict[UUID, str] = {}
         for block in topic.blocks:
             for column in block.columns:
@@ -224,6 +228,22 @@ class PublicShowcaseService:
                     image_urls[column.id] = await self._storage.get_presigned_url(
                         key=column.image_key, expires_in_seconds=300
                     )
+                elif column.type == "diagram" and isinstance(column.diagram_data, dict):
+                    raw_shapes = column.diagram_data.get("shapes")
+                    if isinstance(raw_shapes, list):
+                        for shape in raw_shapes:
+                            if (
+                                isinstance(shape, dict)
+                                and shape.get("kind") == "image"
+                                and shape.get("image_key")
+                                and shape.get("id")
+                            ):
+                                shape_id = UUID(str(shape["id"]))
+                                diagram_image_urls[(column.id, shape_id)] = (
+                                    await self._storage.get_presigned_url(
+                                        key=str(shape["image_key"]), expires_in_seconds=300
+                                    )
+                                )
                 elif column.type == "article_link" and column.article_topic_id is not None:
                     linked_topic = await self._topics.get_by_id(
                         link.tenant_id, column.article_topic_id
@@ -241,5 +261,6 @@ class PublicShowcaseService:
             owner_display_name=owner.display_name,
             owner_handle=owner.handle or "",
             image_urls=image_urls,
+            diagram_image_urls=diagram_image_urls,
             article_share_keys=article_share_keys,
         )

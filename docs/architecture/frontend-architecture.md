@@ -76,6 +76,15 @@ plain text for accessibility plus sanitized rich-text HTML for inline
 formatting; the server applies the shared rich-text sanitizer before it
 accepts the diagram payload.
 
+The diagram toolbar includes a searchable 62-icon catalog and four editable
+infographic starters: a color-coded workflow with icons, a milestone timeline,
+a side-by-side comparison, and a KPI dashboard with progress bars. Each
+component remains an ordinary diagram shape, so its text, size, and position
+can be edited after insertion. KPI sample values are marked as examples.
+Knowledge Hub article diagrams can also upload JPEG, PNG, or WebP images to
+the canvas; image objects use the private object store and are presigned when
+an article is read or shared publicly.
+
 The shared `@bcmaharana/ui-kit` rich-text toolbar supports removing an
 active list and stores per-item bullet marker styles on `<li>` elements.
 Career Compass AI's server sanitizer must allow the `style` attribute on

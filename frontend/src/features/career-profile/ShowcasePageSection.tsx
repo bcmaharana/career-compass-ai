@@ -44,13 +44,13 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-type ShowcaseRow = components["schemas"]["ShowcaseBlockPayload"];
-type ShowcaseColumn = components["schemas"]["ShowcaseColumnPayload"];
+type ShowcaseRow = components["schemas"]["ShowcaseBlockPayload-Input"];
+type ShowcaseColumn = components["schemas"]["ShowcaseColumnPayload-Input"];
 type ShowcaseColumnType = ShowcaseColumn["type"];
 
 function toApiDiagram(
   diagram: DiagramDocument | null,
-): components["schemas"]["DiagramDataPayload"] | null {
+): components["schemas"]["DiagramDataPayload-Input"] | null {
   if (!diagram) return null;
   return {
     ...diagram,

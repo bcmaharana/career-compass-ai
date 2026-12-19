@@ -6,6 +6,7 @@ import uuid
 
 import pytest
 
+from app.adapters.db.account_deletion import _interview_topic_image_keys
 from app.application.identity.delete_account import DeleteAccountService
 from app.core.exceptions import CareerCompassError
 from app.domain.identity.account_deletion import TenantDeletionArtifacts
@@ -45,6 +46,24 @@ class FakeObjectStorage:
 
 @pytest.mark.unit
 class TestDeleteAccount:
+    def test_extracts_diagram_image_keys_for_account_cleanup(self) -> None:
+        keys = _interview_topic_image_keys(
+            {
+                "type": "diagram",
+                "diagram_data": {
+                    "shapes": [
+                        {
+                            "kind": "image",
+                            "image_key": "interview-topics/t/topic/diagrams/c/s.png",
+                        },
+                        {"kind": "rectangle"},
+                    ]
+                },
+            }
+        )
+
+        assert keys == ["interview-topics/t/topic/diagrams/c/s.png"]
+
     async def test_deletes_the_tenant_and_cleans_up_storage(self) -> None:
         tenant_id = uuid.uuid4()
         profile_id = uuid.uuid4()

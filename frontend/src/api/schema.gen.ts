@@ -1759,6 +1759,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/interview-prep/topics/{topic_id}/blocks/{column_id}/diagrams/{shape_id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Interview Topic Diagram Image */
+        post: operations["upload_interview_topic_diagram_image_api_v1_interview_prep_topics__topic_id__blocks__column_id__diagrams__shape_id__image_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/interview-prep/topics/{topic_id}/toggle-public": {
         parameters: {
             query?: never;
@@ -2439,14 +2456,24 @@ export interface components {
             name: string;
         };
         /** ArticleBlockPayload */
-        ArticleBlockPayload: {
+        "ArticleBlockPayload-Input": {
             /**
              * Id
              * Format: uuid
              */
             id: string;
             /** Columns */
-            columns: components["schemas"]["ArticleColumnPayload"][];
+            columns: components["schemas"]["ArticleColumnPayload-Input"][];
+        };
+        /** ArticleBlockPayload */
+        "ArticleBlockPayload-Output": {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Columns */
+            columns: components["schemas"]["ArticleColumnPayload-Output"][];
         };
         /**
          * ArticleColumnPayload
@@ -2462,7 +2489,7 @@ export interface components {
          *     the image-upload endpoint, and image_url in a response is always a
          *     fresh short-TTL presigned URL, never persisted).
          */
-        ArticleColumnPayload: {
+        "ArticleColumnPayload-Input": {
             /**
              * Id
              * Format: uuid
@@ -2484,7 +2511,53 @@ export interface components {
             background_color?: string | null;
             /** Html */
             html?: string | null;
-            diagram_data?: components["schemas"]["DiagramDataPayload"] | null;
+            diagram_data?: components["schemas"]["DiagramDataPayload-Input"] | null;
+            /** Image Url */
+            image_url?: string | null;
+            /** Video Embed Url */
+            video_embed_url?: string | null;
+            /** Article Topic Id */
+            article_topic_id?: string | null;
+            /** External Url */
+            external_url?: string | null;
+        };
+        /**
+         * ArticleColumnPayload
+         * @description Same generic content-column shape as
+         *     app/api/v1/showcase_page/schemas.py's ShowcaseColumnPayload (both
+         *     wrap app/domain/content_blocks/entities.py's ContentColumn) — kept as
+         *     its own, separately-named class rather than imported/reused directly,
+         *     so each domain's OpenAPI schema names its own payload rather than one
+         *     leaking the other's ("Showcase") name; see that module for the
+         *     field-by-field rationale, identical here except image_key (Article
+         *     images are private-bucket, unlike ShowcasePage's public-bucket ones —
+         *     image_key is never sent by the client, only ever set server-side by
+         *     the image-upload endpoint, and image_url in a response is always a
+         *     fresh short-TTL presigned URL, never persisted).
+         */
+        "ArticleColumnPayload-Output": {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "rich_text" | "image" | "video_embed" | "article_link" | "external_link" | "diagram";
+            /** Label */
+            label: string;
+            /**
+             * Show Background
+             * @default true
+             */
+            show_background: boolean;
+            /** Background Color */
+            background_color?: string | null;
+            /** Html */
+            html?: string | null;
+            diagram_data?: components["schemas"]["DiagramDataPayload-Output"] | null;
             /** Image Url */
             image_url?: string | null;
             /** Video Embed Url */
@@ -2536,6 +2609,11 @@ export interface components {
         };
         /** Body_upload_interview_topic_column_image_api_v1_interview_prep_topics__topic_id__blocks__column_id__image_post */
         Body_upload_interview_topic_column_image_api_v1_interview_prep_topics__topic_id__blocks__column_id__image_post: {
+            /** File */
+            file: string;
+        };
+        /** Body_upload_interview_topic_diagram_image_api_v1_interview_prep_topics__topic_id__blocks__column_id__diagrams__shape_id__image_post */
+        Body_upload_interview_topic_diagram_image_api_v1_interview_prep_topics__topic_id__blocks__column_id__diagrams__shape_id__image_post: {
             /** File */
             file: string;
         };
@@ -3063,7 +3141,7 @@ export interface components {
          * DiagramDataPayload
          * @description Versioned application-owned scene data; never raw SVG/HTML.
          */
-        DiagramDataPayload: {
+        "DiagramDataPayload-Input": {
             /**
              * Version
              * @default 1
@@ -3071,7 +3149,25 @@ export interface components {
              */
             version: 1;
             /** Shapes */
-            shapes?: components["schemas"]["DiagramShapePayload"][];
+            shapes?: components["schemas"]["DiagramShapePayload-Input"][];
+            /** Connectors */
+            connectors?: components["schemas"]["DiagramConnectorPayload"][];
+            /** Lines */
+            lines?: components["schemas"]["DiagramLinePayload"][];
+        };
+        /**
+         * DiagramDataPayload
+         * @description Versioned application-owned scene data; never raw SVG/HTML.
+         */
+        "DiagramDataPayload-Output": {
+            /**
+             * Version
+             * @default 1
+             * @constant
+             */
+            version: 1;
+            /** Shapes */
+            shapes?: components["schemas"]["DiagramShapePayload-Output"][];
             /** Connectors */
             connectors?: components["schemas"]["DiagramConnectorPayload"][];
             /** Lines */
@@ -3129,7 +3225,7 @@ export interface components {
             end_anchor_y?: number | null;
         };
         /** DiagramShapePayload */
-        DiagramShapePayload: {
+        "DiagramShapePayload-Input": {
             /**
              * Id
              * Format: uuid
@@ -3141,9 +3237,104 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "rectangle" | "ellipse" | "circle" | "triangle" | "diamond" | "pentagon" | "hexagon" | "icon";
+            kind: "rectangle" | "ellipse" | "circle" | "triangle" | "diamond" | "pentagon" | "hexagon" | "icon" | "image";
             /** Icon Name */
-            icon_name?: ("award" | "badge-check" | "book-open" | "briefcase" | "building-2" | "calendar-days" | "check" | "circle-help" | "clock-3" | "code-2" | "compass" | "file-text" | "flag" | "globe-2" | "graduation-cap" | "heart" | "home" | "layers" | "lightbulb" | "link" | "map-pin" | "megaphone" | "message-circle" | "network" | "rocket" | "search" | "shield-check" | "star" | "target" | "trending-up" | "trophy" | "user-round" | "users-round" | "wrench" | "zap") | null;
+            icon_name?: ("activity" | "award" | "badge-check" | "bar-chart-3" | "book-open" | "brain" | "briefcase" | "building-2" | "calendar-days" | "chart-pie" | "check" | "circle-dollar-sign" | "circle-help" | "clipboard-check" | "clock-3" | "cloud" | "code-2" | "compass" | "cpu" | "database" | "factory" | "file-check-2" | "file-text" | "flag" | "flask-conical" | "gauge" | "git-branch" | "globe-2" | "graduation-cap" | "handshake" | "heart" | "home" | "info" | "layers" | "layers-2" | "leaf" | "lightbulb" | "link" | "lock-keyhole" | "map-pin" | "megaphone" | "message-circle" | "microscope" | "network" | "package-check" | "puzzle" | "rocket" | "scale" | "search" | "server" | "shield-check" | "sparkles" | "star" | "target" | "timer" | "trending-up" | "trophy" | "user-round" | "users-round" | "workflow" | "wrench" | "zap") | null;
+            /** Image Key */
+            image_key?: string | null;
+            /** Image Url */
+            image_url?: string | null;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            /**
+             * Rotation
+             * @default 0
+             */
+            rotation: number;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /** Text Html */
+            text_html?: string | null;
+            /**
+             * Font Size
+             * @default 16
+             */
+            font_size: number;
+            /**
+             * Font Family
+             * @default Arial, Helvetica, sans-serif
+             */
+            font_family: string;
+            /**
+             * Text Color
+             * @default #0f172a
+             */
+            text_color: string;
+            /**
+             * Bold
+             * @default false
+             */
+            bold: boolean;
+            /**
+             * Italic
+             * @default false
+             */
+            italic: boolean;
+            /**
+             * Text Align
+             * @default center
+             * @enum {string}
+             */
+            text_align: "left" | "center" | "right";
+            /**
+             * Text Vertical Align
+             * @default middle
+             * @enum {string}
+             */
+            text_vertical_align: "top" | "middle" | "bottom";
+            /**
+             * Fill
+             * @default #ffffff
+             */
+            fill: string;
+            /**
+             * Stroke
+             * @default #334155
+             */
+            stroke: string;
+            /**
+             * Stroke Width
+             * @default 2
+             */
+            stroke_width: number;
+        };
+        /** DiagramShapePayload */
+        "DiagramShapePayload-Output": {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Group Id */
+            group_id?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "rectangle" | "ellipse" | "circle" | "triangle" | "diamond" | "pentagon" | "hexagon" | "icon" | "image";
+            /** Icon Name */
+            icon_name?: ("activity" | "award" | "badge-check" | "bar-chart-3" | "book-open" | "brain" | "briefcase" | "building-2" | "calendar-days" | "chart-pie" | "check" | "circle-dollar-sign" | "circle-help" | "clipboard-check" | "clock-3" | "cloud" | "code-2" | "compass" | "cpu" | "database" | "factory" | "file-check-2" | "file-text" | "flag" | "flask-conical" | "gauge" | "git-branch" | "globe-2" | "graduation-cap" | "handshake" | "heart" | "home" | "info" | "layers" | "layers-2" | "leaf" | "lightbulb" | "link" | "lock-keyhole" | "map-pin" | "megaphone" | "message-circle" | "microscope" | "network" | "package-check" | "puzzle" | "rocket" | "scale" | "search" | "server" | "shield-check" | "sparkles" | "star" | "target" | "timer" | "trending-up" | "trophy" | "user-round" | "users-round" | "workflow" | "wrench" | "zap") | null;
+            /** Image Url */
+            image_url?: string | null;
             /** X */
             x: number;
             /** Y */
@@ -3623,7 +3814,7 @@ export interface components {
             /** Section */
             section: string | null;
             /** Blocks */
-            blocks: components["schemas"]["ArticleBlockPayload"][];
+            blocks: components["schemas"]["ArticleBlockPayload-Output"][];
             /** Scope Target Role Ids */
             scope_target_role_ids: (string | null)[];
             /** Is Public */
@@ -3646,7 +3837,7 @@ export interface components {
              * Blocks
              * @default []
              */
-            blocks: components["schemas"]["ArticleBlockPayload"][];
+            blocks: components["schemas"]["ArticleBlockPayload-Input"][];
             /** Scope Target Role Ids */
             scope_target_role_ids: (string | null)[];
         };
@@ -4287,7 +4478,7 @@ export interface components {
              * Does Not Expire
              * @default false
              */
-            does_not_expire?: boolean;
+            does_not_expire: boolean;
             /** Credential Id */
             credential_id?: string | null;
             /** Credential Url */
@@ -4392,7 +4583,7 @@ export interface components {
             background_color?: string | null;
             /** Html */
             html?: string | null;
-            diagram_data?: components["schemas"]["DiagramDataPayload"] | null;
+            diagram_data?: components["schemas"]["DiagramDataPayload-Output"] | null;
             /** Image Url */
             image_url?: string | null;
             /** Video Embed Url */
@@ -4504,7 +4695,7 @@ export interface components {
             background_color?: string | null;
             /** Html */
             html?: string | null;
-            diagram_data?: components["schemas"]["DiagramDataPayload"] | null;
+            diagram_data?: components["schemas"]["DiagramDataPayload-Output"] | null;
             /** Image Url */
             image_url?: string | null;
             /** Video Embed Url */
@@ -4873,17 +5064,27 @@ export interface components {
             model_version_id?: string | null;
         };
         /** ShowcaseBlockPayload */
-        ShowcaseBlockPayload: {
+        "ShowcaseBlockPayload-Input": {
             /**
              * Id
              * Format: uuid
              */
             id: string;
             /** Columns */
-            columns: components["schemas"]["ShowcaseColumnPayload"][];
+            columns: components["schemas"]["ShowcaseColumnPayload-Input"][];
+        };
+        /** ShowcaseBlockPayload */
+        "ShowcaseBlockPayload-Output": {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Columns */
+            columns: components["schemas"]["ShowcaseColumnPayload-Output"][];
         };
         /** ShowcaseColumnPayload */
-        ShowcaseColumnPayload: {
+        "ShowcaseColumnPayload-Input": {
             /**
              * Id
              * Format: uuid
@@ -4905,7 +5106,40 @@ export interface components {
             background_color?: string | null;
             /** Html */
             html?: string | null;
-            diagram_data?: components["schemas"]["DiagramDataPayload"] | null;
+            diagram_data?: components["schemas"]["DiagramDataPayload-Input"] | null;
+            /** Image Url */
+            image_url?: string | null;
+            /** Video Embed Url */
+            video_embed_url?: string | null;
+            /** Article Topic Id */
+            article_topic_id?: string | null;
+            /** External Url */
+            external_url?: string | null;
+        };
+        /** ShowcaseColumnPayload */
+        "ShowcaseColumnPayload-Output": {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "rich_text" | "image" | "video_embed" | "article_link" | "external_link" | "diagram";
+            /** Label */
+            label: string;
+            /**
+             * Show Background
+             * @default true
+             */
+            show_background: boolean;
+            /** Background Color */
+            background_color?: string | null;
+            /** Html */
+            html?: string | null;
+            diagram_data?: components["schemas"]["DiagramDataPayload-Output"] | null;
             /** Image Url */
             image_url?: string | null;
             /** Video Embed Url */
@@ -4930,7 +5164,7 @@ export interface components {
             /** Is Public */
             is_public: boolean;
             /** Blocks */
-            blocks: components["schemas"]["ShowcaseBlockPayload"][];
+            blocks: components["schemas"]["ShowcaseBlockPayload-Output"][];
             /** Name */
             name: string | null;
             /** Headline */
@@ -4963,7 +5197,7 @@ export interface components {
         /** ShowcasePageUpdateRequest */
         ShowcasePageUpdateRequest: {
             /** Blocks */
-            blocks: components["schemas"]["ShowcaseBlockPayload"][];
+            blocks: components["schemas"]["ShowcaseBlockPayload-Input"][];
             /** Name */
             name?: string | null;
             /** Headline */
@@ -9594,6 +9828,43 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": components["schemas"]["Body_upload_interview_topic_column_image_api_v1_interview_prep_topics__topic_id__blocks__column_id__image_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewTopicResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_interview_topic_diagram_image_api_v1_interview_prep_topics__topic_id__blocks__column_id__diagrams__shape_id__image_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: string;
+                column_id: string;
+                shape_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_interview_topic_diagram_image_api_v1_interview_prep_topics__topic_id__blocks__column_id__diagrams__shape_id__image_post"];
             };
         };
         responses: {

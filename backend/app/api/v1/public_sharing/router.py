@@ -14,6 +14,8 @@ tell these apart" contract.
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.dependencies import (
@@ -25,6 +27,7 @@ from app.api.v1.career_profile.schemas import (
     PublicCertificationResponse,
     PublicProfileSkillResponse,
 )
+from app.api.v1.diagram_schemas import DiagramDataPayload
 from app.api.v1.public_sharing.schemas import (
     PublicArticleBlock,
     PublicArticleColumn,
@@ -45,6 +48,26 @@ from app.core.url_validation import safe_http_url
 router = APIRouter(prefix="/public", tags=["public-sharing"])
 
 _NOT_FOUND_DETAIL = "This page doesn't exist or is no longer public."
+
+
+def _article_diagram_data(
+    column_id: UUID,
+    diagram_data: dict[str, object] | None,
+    image_urls: dict[tuple[UUID, UUID], str],
+) -> dict[str, object] | None:
+    if diagram_data is None:
+        return None
+    raw_shapes = diagram_data.get("shapes")
+    shapes = []
+    for raw_shape in raw_shapes if isinstance(raw_shapes, list) else []:
+        if not isinstance(raw_shape, dict):
+            continue
+        shape = {**raw_shape}
+        shape_id = shape.get("id")
+        if shape.get("kind") == "image" and shape_id:
+            shape["image_url"] = image_urls.get((column_id, UUID(str(shape_id))))
+        shapes.append(shape)
+    return {**diagram_data, "shapes": shapes}
 
 
 @router.get("/certificates/{share_key}", response_model=PublicCertificationResponse)
@@ -131,7 +154,11 @@ async def get_public_showcase_page(
                         show_background=column.show_background,
                         background_color=column.background_color,
                         html=column.html,
-                        diagram_data=column.diagram_data,
+                        diagram_data=(
+                            DiagramDataPayload.model_validate(column.diagram_data)
+                            if column.diagram_data is not None
+                            else None
+                        ),
                         image_url=column.image_url,
                         video_embed_url=column.video_embed_url,
                         article_share_key=(
@@ -173,7 +200,15 @@ async def get_public_article(
                         show_background=column.show_background,
                         background_color=column.background_color,
                         html=column.html,
-                        diagram_data=column.diagram_data,
+                        diagram_data=(
+                            DiagramDataPayload.model_validate(
+                                _article_diagram_data(
+                                    column.id, column.diagram_data, view.diagram_image_urls
+                                )
+                            )
+                            if column.diagram_data is not None
+                            else None
+                        ),
                         image_url=view.image_urls.get(column.id),
                         video_embed_url=column.video_embed_url,
                         article_share_key=(

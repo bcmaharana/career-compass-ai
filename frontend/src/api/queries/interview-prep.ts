@@ -172,6 +172,34 @@ export function useUploadTopicColumnImage(scope: Scope = null) {
   });
 }
 
+export function useUploadTopicDiagramImage(scope: Scope = null) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      columnId,
+      shapeId,
+      file,
+    }: {
+      id: string;
+      columnId: string;
+      shapeId: string;
+      file: File;
+    }) =>
+      apiClient.uploadFile<InterviewTopicResponse>(
+        `/api/v1/interview-prep/topics/${id}/blocks/${columnId}/diagrams/${shapeId}/image`,
+        file,
+      ),
+    onSuccess: (data) => {
+      queryClient.setQueryData(
+        KEYS.topics(scope),
+        (old: InterviewTopicResponse[] | undefined) =>
+          old?.map((topic) => (topic.id === data.id ? data : topic)) ?? [data],
+      );
+    },
+  });
+}
+
 /** Toggles a Topic's public/private ("Article") visibility — a
  * dedicated action, not folded into useUpdateInterviewTopic, mirroring
  * InterviewTopicService.set_public's own separation on the backend.

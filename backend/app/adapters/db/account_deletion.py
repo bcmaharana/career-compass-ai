@@ -77,6 +77,26 @@ def _columns_of(block: dict[str, object]) -> list[dict[str, Any]]:
     return cast("list[dict[str, Any]]", block.get("columns", []))
 
 
+def _interview_topic_image_keys(column: dict[str, Any]) -> list[str]:
+    keys = (
+        [str(column["image_key"])]
+        if column.get("type") == "image" and column.get("image_key")
+        else []
+    )
+    diagram_data = column.get("diagram_data")
+    if isinstance(diagram_data, dict):
+        shapes = diagram_data.get("shapes")
+        if isinstance(shapes, list):
+            keys.extend(
+                str(shape["image_key"])
+                for shape in shapes
+                if isinstance(shape, dict)
+                and shape.get("kind") == "image"
+                and shape.get("image_key")
+            )
+    return keys
+
+
 class SqlAlchemyAccountDeletionRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -113,11 +133,11 @@ class SqlAlchemyAccountDeletionRepository:
             select(InterviewTopicModel.blocks).where(InterviewTopicModel.tenant_id == tenant_id)
         )
         interview_topic_image_keys = [
-            str(column["image_key"])
+            key
             for blocks in topic_blocks_result.scalars().all()
             for block in blocks
             for column in _columns_of(block)
-            if column.get("type") == "image" and column.get("image_key")
+            for key in _interview_topic_image_keys(column)
         ]
 
         # Collect tailored-resume file keys before deleting the rows —

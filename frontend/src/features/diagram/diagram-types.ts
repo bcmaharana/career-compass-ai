@@ -1,11 +1,15 @@
 export type DiagramShapeKind = "rectangle" | "ellipse" | "circle" | "triangle" | "diamond" | "pentagon" | "hexagon";
 
 export const DIAGRAM_ICON_NAMES = [
-  "award", "badge-check", "book-open", "briefcase", "building-2", "calendar-days", "check",
-  "circle-help", "clock-3", "code-2", "compass", "file-text", "flag", "globe-2",
-  "graduation-cap", "heart", "home", "layers", "lightbulb", "link", "map-pin", "megaphone",
-  "message-circle", "network", "rocket", "search", "shield-check", "star", "target",
-  "trending-up", "trophy", "user-round", "users-round", "wrench", "zap",
+  "activity", "award", "badge-check", "bar-chart-3", "book-open", "brain", "briefcase",
+  "building-2", "calendar-days", "check", "chart-pie", "circle-dollar-sign", "circle-help",
+  "clipboard-check", "clock-3", "cloud", "code-2", "compass", "cpu", "database", "factory",
+  "file-check-2", "file-text", "flag", "flask-conical", "gauge", "git-branch", "globe-2",
+  "graduation-cap", "handshake", "heart", "home", "info", "layers", "layers-2", "leaf",
+  "lightbulb", "link", "lock-keyhole", "map-pin", "megaphone", "message-circle", "microscope",
+  "network", "package-check", "puzzle", "rocket", "scale", "search", "server", "shield-check",
+  "sparkles", "star", "target", "timer", "trending-up", "trophy", "user-round", "users-round",
+  "workflow", "wrench", "zap",
 ] as const;
 
 export type DiagramIconName = (typeof DIAGRAM_ICON_NAMES)[number];
@@ -13,8 +17,9 @@ export type DiagramIconName = (typeof DIAGRAM_ICON_NAMES)[number];
 export interface DiagramShape {
   id: string;
   group_id?: string | null;
-  kind: DiagramShapeKind | "icon";
+  kind: DiagramShapeKind | "icon" | "image";
   icon_name?: DiagramIconName | null;
+  image_url?: string | null;
   x: number;
   y: number;
   width: number;

@@ -65,6 +65,40 @@ def test_diagram_accepts_catalog_icon_shapes() -> None:
     assert diagram.shapes[0].icon_name == "briefcase"
 
 
+def test_diagram_accepts_expanded_icons_and_uploaded_image_shapes() -> None:
+    icon_id, image_id = uuid4(), uuid4()
+    diagram = DiagramDataPayload.model_validate(
+        {
+            "shapes": [
+                {
+                    "id": str(icon_id),
+                    "kind": "icon",
+                    "icon_name": "brain",
+                    "x": 40,
+                    "y": 60,
+                    "width": 88,
+                    "height": 88,
+                },
+                {
+                    "id": str(image_id),
+                    "kind": "image",
+                    "x": 180,
+                    "y": 60,
+                    "width": 220,
+                    "height": 150,
+                    "image_key": "interview-topics/private/diagram.png",
+                    "image_url": "https://images.example.com/diagram.png",
+                },
+            ]
+        }
+    )
+
+    assert diagram.shapes[0].icon_name == "brain"
+    assert diagram.shapes[1].kind == "image"
+    assert diagram.shapes[1].image_url == "https://images.example.com/diagram.png"
+    assert "image_key" not in diagram.model_dump(mode="json")["shapes"][1]
+
+
 def test_diagram_accepts_grouped_shapes() -> None:
     group_id = uuid4()
     diagram = DiagramDataPayload.model_validate(

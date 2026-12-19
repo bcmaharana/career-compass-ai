@@ -3,10 +3,13 @@ import { Arrow, Circle, Ellipse, Group, Layer, Line, Rect, Shape, Stage, Text, T
 import { createPortal } from "react-dom";
 import type Konva from "konva";
 import {
-  Award, BadgeCheck, BookOpen, Briefcase, Building2, CalendarDays, Check, CircleHelp, Clock3,
-  Code2, Compass, FileText, Flag, Globe2, GraduationCap, Heart, Home, Layers, Lightbulb, Link,
-  MapPin, Megaphone, MessageCircle, Network, Rocket, Search, ShieldCheck, Star, Target,
-  TrendingUp, Trophy, UserRound, UsersRound, Wrench, Zap,
+  Activity, Award, BadgeCheck, BarChart3, BookOpen, Brain, Briefcase, Building2, CalendarDays,
+  ChartPie, Check, CircleDollarSign, CircleHelp, ClipboardCheck, Clock3, Cloud, Code2, Compass,
+  Cpu, Database, Factory, FileCheck2, FileText, Flag, FlaskConical, Gauge, GitBranch, Globe2,
+  GraduationCap, Handshake, Heart, Home, Info, Layers, Layers2, Leaf, Lightbulb, Link,
+  LockKeyhole, MapPin, Megaphone, MessageCircle, Microscope, Network, PackageCheck, Puzzle, Rocket,
+  Scale, Search, Server, ShieldCheck, Sparkles, Star, Target, Timer, TrendingUp, Trophy, UserRound,
+  UsersRound, Workflow, Wrench, Zap,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { RichTextEditor, RICH_TEXT_CONTENT_CLASSES } from "@bcmaharana/ui-kit";
@@ -19,19 +22,27 @@ import type { DiagramConnector, DiagramDocument, DiagramDocumentInput, DiagramIc
 const CANVAS_WIDTH = 1600;
 const MAX_CANVAS_HEIGHT = 10000;
 type LineTool = "line" | "start-arrow" | "end-arrow" | "both-arrows";
+type InfographicTemplate = "process" | "timeline" | "comparison" | "stats";
 type SelectedItem = { kind: "shape" | "connector" | "line"; id: string } | null;
 type EndpointSnap = { x: number; y: number; shapeId: string; anchorX: number; anchorY: number; distance: number };
 type LinePreview = Pick<DiagramLine, "x1" | "y1" | "x2" | "y2" | "start_shape_id" | "start_anchor_x" | "start_anchor_y" | "end_shape_id" | "end_anchor_x" | "end_anchor_y">;
 
 const ICON_COMPONENTS: Record<DiagramIconName, LucideIcon> = {
-  award: Award, "badge-check": BadgeCheck, "book-open": BookOpen, briefcase: Briefcase,
-  "building-2": Building2, "calendar-days": CalendarDays, check: Check, "circle-help": CircleHelp,
-  "clock-3": Clock3, "code-2": Code2, compass: Compass, "file-text": FileText, flag: Flag,
-  "globe-2": Globe2, "graduation-cap": GraduationCap, heart: Heart, home: Home, layers: Layers,
-  lightbulb: Lightbulb, link: Link, "map-pin": MapPin, megaphone: Megaphone,
-  "message-circle": MessageCircle, network: Network, rocket: Rocket, search: Search,
-  "shield-check": ShieldCheck, star: Star, target: Target, "trending-up": TrendingUp,
-  trophy: Trophy, "user-round": UserRound, "users-round": UsersRound, wrench: Wrench, zap: Zap,
+  activity: Activity, award: Award, "badge-check": BadgeCheck, "bar-chart-3": BarChart3,
+  "book-open": BookOpen, brain: Brain, briefcase: Briefcase, "building-2": Building2,
+  "calendar-days": CalendarDays, check: Check, "chart-pie": ChartPie,
+  "circle-dollar-sign": CircleDollarSign, "circle-help": CircleHelp, "clipboard-check": ClipboardCheck,
+  "clock-3": Clock3, cloud: Cloud, "code-2": Code2, compass: Compass, cpu: Cpu, database: Database,
+  factory: Factory, "file-check-2": FileCheck2, "file-text": FileText, flag: Flag,
+  "flask-conical": FlaskConical, gauge: Gauge, "git-branch": GitBranch, "globe-2": Globe2,
+  "graduation-cap": GraduationCap, handshake: Handshake, heart: Heart, home: Home, info: Info,
+  layers: Layers, "layers-2": Layers2, leaf: Leaf, lightbulb: Lightbulb, link: Link,
+  "lock-keyhole": LockKeyhole, "map-pin": MapPin, megaphone: Megaphone,
+  "message-circle": MessageCircle, microscope: Microscope, network: Network,
+  "package-check": PackageCheck, puzzle: Puzzle, rocket: Rocket, scale: Scale, search: Search,
+  server: Server, "shield-check": ShieldCheck, sparkles: Sparkles, star: Star, target: Target,
+  timer: Timer, "trending-up": TrendingUp, trophy: Trophy, "user-round": UserRound,
+  "users-round": UsersRound, workflow: Workflow, wrench: Wrench, zap: Zap,
 };
 
 function iconLabel(name: DiagramIconName): string {
@@ -108,7 +119,7 @@ function orderLineEndpoints<T extends LinePreview>(line: T): T {
 }
 
 function shapeOutline(shape: DiagramShape): [number, number][] {
-  if (shape.kind === "rectangle" || shape.kind === "icon") return [[0, 0], [shape.width, 0], [shape.width, shape.height], [0, shape.height]];
+  if (shape.kind === "rectangle" || shape.kind === "icon" || shape.kind === "image") return [[0, 0], [shape.width, 0], [shape.width, shape.height], [0, shape.height]];
   if (shape.kind === "ellipse" || shape.kind === "circle") {
     return Array.from({ length: 64 }, (_, index) => {
       const angle = (index * 2 * Math.PI) / 64;
@@ -260,6 +271,219 @@ function makeIcon(name: DiagramIconName, index: number): DiagramShape {
   };
 }
 
+function makeImageShape(index: number, y: number): DiagramShape {
+  const shape = makeShape("rectangle", index);
+  return {
+    ...shape,
+    kind: "image",
+    x: 40 + (index % 4) * 260,
+    y,
+    width: 220,
+    height: 150,
+    text: "",
+    fill: "#f8fafc",
+    stroke: "#94a3b8",
+    stroke_width: 1,
+    image_url: null,
+  };
+}
+
+function makeInfographicTemplate(
+  template: InfographicTemplate,
+  firstIndex: number,
+  y: number,
+): { shapes: DiagramShape[]; connectors: DiagramConnector[] } {
+  let index = firstIndex;
+  const shapes: DiagramShape[] = [];
+  const connectors: DiagramConnector[] = [];
+  type ShapeStyle = Partial<Pick<DiagramShape, "font_size" | "text_color" | "bold" | "text_align" | "text_vertical_align" | "stroke" | "stroke_width">>;
+  const addShape = (
+    x: number,
+    top: number,
+    width: number,
+    height: number,
+    text: string,
+    fill: string,
+    kind: DiagramShapeKind = "rectangle",
+    style: ShapeStyle = {},
+  ) => {
+    const shape = {
+      ...makeShape(kind, index++),
+      x,
+      y: top,
+      width,
+      height,
+      text,
+      fill,
+      stroke: "#cbd5e1",
+      stroke_width: 1,
+      text_color: "#0f172a",
+      font_size: template === "stats" ? 22 : 18,
+      bold: true,
+      ...style,
+    };
+    shapes.push(shape);
+    return shape;
+  };
+  const addIcon = (name: DiagramIconName, x: number, top: number, size: number, color: string) => {
+    const shape = { ...makeIcon(name, index++), x, y: top, width: size, height: size, text_color: color };
+    shapes.push(shape);
+    return shape;
+  };
+  const addHeading = (title: string, subtitle: string) => {
+    addShape(50, y, 1500, 38, title, "#ffffff", "rectangle", {
+      font_size: 28, text_color: "#0f172a", stroke: "#ffffff", text_align: "left",
+    });
+    addShape(50, y + 42, 1500, 28, subtitle, "#ffffff", "rectangle", {
+      font_size: 15, text_color: "#64748b", stroke: "#ffffff", text_align: "left", bold: false,
+    });
+  };
+
+  if (template === "process") {
+    const steps = [
+      { title: "Discover", body: "Align on the problem and define a clear goal.", tag: "DEFINE THE GOAL", icon: "search" as const, fill: "#eff6ff", accent: "#2563eb" },
+      { title: "Create", body: "Turn the plan into a thoughtful solution.", tag: "MAKE IT REAL", icon: "workflow" as const, fill: "#ecfdf5", accent: "#059669" },
+      { title: "Validate", body: "Test assumptions and improve what matters.", tag: "LEARN & REFINE", icon: "check" as const, fill: "#fffbeb", accent: "#d97706" },
+      { title: "Deliver", body: "Launch confidently and measure the outcome.", tag: "MAKE AN IMPACT", icon: "rocket" as const, fill: "#fdf2f8", accent: "#db2777" },
+    ];
+    addHeading("From idea to impact", "A simple, repeatable path from the first question to a measurable result.");
+    const cards = steps.map((step, stepIndex) =>
+      addShape(40 + stepIndex * 390, y + 100, 350, 280, "", step.fill, "rectangle", { stroke: step.accent, stroke_width: 2 }),
+    );
+    steps.forEach((step, stepIndex) => {
+      const x = 40 + stepIndex * 390;
+      addShape(x, y + 100, 350, 8, "", step.accent, "rectangle", { stroke: step.accent });
+      addShape(x + 20, y + 123, 46, 46, String(stepIndex + 1).padStart(2, "0"), step.accent, "circle", {
+        font_size: 16, text_color: "#ffffff", stroke: step.accent,
+      });
+      addIcon(step.icon, x + 282, y + 125, 42, step.accent);
+      addShape(x + 22, y + 185, 306, 42, step.title, step.fill, "rectangle", {
+        font_size: 23, text_color: "#0f172a", stroke: step.fill, text_align: "left",
+      });
+      addShape(x + 22, y + 230, 306, 68, step.body, step.fill, "rectangle", {
+        font_size: 15, text_color: "#475569", stroke: step.fill, text_align: "left", bold: false,
+      });
+      addShape(x + 22, y + 332, 190, 28, step.tag, step.accent, "rectangle", {
+        font_size: 11, text_color: "#ffffff", stroke: step.accent,
+      });
+    });
+    cards.slice(0, -1).forEach((source, position) => {
+      connectors.push({
+        id: crypto.randomUUID(),
+        source_id: source.id,
+        target_id: cards[position + 1]!.id,
+        color: steps[position]!.accent,
+        stroke_width: 3,
+        arrow: true,
+        label: "",
+      });
+    });
+  } else if (template === "timeline") {
+    const events = [
+      { phase: "PHASE 01", title: "Kickoff", body: "Set the direction and bring everyone together.", fill: "#eff6ff", accent: "#2563eb" },
+      { phase: "PHASE 02", title: "First steps", body: "Turn priorities into visible progress.", fill: "#ecfdf5", accent: "#059669" },
+      { phase: "PHASE 03", title: "Key moment", body: "Review what is working and adapt.", fill: "#fffbeb", accent: "#d97706" },
+      { phase: "PHASE 04", title: "Looking ahead", body: "Celebrate the outcome and plan what is next.", fill: "#fdf2f8", accent: "#db2777" },
+    ];
+    addHeading("A journey worth sharing", "Mark the moments, decisions, and milestones that move the story forward.");
+    events.forEach((event, eventIndex) => {
+      const x = 50 + eventIndex * 390;
+      addShape(x, y + 90, 330, 150, "", event.fill, "rectangle", { stroke: event.accent, stroke_width: 2 });
+      addShape(x + 18, y + 104, 294, 25, event.phase, event.fill, "rectangle", {
+        font_size: 12, text_color: event.accent, stroke: event.fill, text_align: "left",
+      });
+      addShape(x + 18, y + 137, 294, 36, event.title, event.fill, "rectangle", {
+        font_size: 22, text_color: "#0f172a", stroke: event.fill, text_align: "left",
+      });
+      addShape(x + 18, y + 177, 294, 48, event.body, event.fill, "rectangle", {
+        font_size: 14, text_color: "#475569", stroke: event.fill, text_align: "left", bold: false,
+      });
+    });
+    addShape(215, y + 280, 1170, 5, "", "#cbd5e1", "rectangle", { stroke: "#cbd5e1" });
+    events.forEach((event, eventIndex) => {
+      const center = 215 + eventIndex * 390;
+      addShape(center - 2, y + 240, 4, 20, "", event.accent, "rectangle", { stroke: event.accent });
+      addShape(center - 25, y + 255, 50, 50, String(eventIndex + 1).padStart(2, "0"), event.accent, "circle", {
+        font_size: 15, text_color: "#ffffff", stroke: "#ffffff", stroke_width: 3,
+      });
+    });
+  } else if (template === "comparison") {
+    const options = [
+      {
+        title: "Option A",
+        subtitle: "A flexible starting point",
+        fill: "#eff6ff",
+        accent: "#2563eb",
+        icon: "layers" as const,
+        values: ["2 weeks", "Low", "Included", "Flexible"],
+      },
+      {
+        title: "Option B",
+        subtitle: "A more tailored approach",
+        fill: "#ecfdf5",
+        accent: "#059669",
+        icon: "target" as const,
+        values: ["6 weeks", "Medium", "Optional", "Structured"],
+      },
+    ];
+    const features = ["Setup time", "Learning curve", "Support", "Flexibility"];
+    addHeading("Compare what matters", "Put the key differences side by side to make the trade-offs easy to see.");
+    options.forEach((option, optionIndex) => {
+      const x = optionIndex === 0 ? 70 : 930;
+      addShape(x, y + 90, 600, 350, "", "#f8fafc", "rectangle", { stroke: option.accent, stroke_width: 2 });
+      addShape(x, y + 90, 600, 70, option.title, option.accent, "rectangle", {
+        font_size: 24, text_color: "#ffffff", stroke: option.accent, text_align: "left",
+      });
+      addShape(x + 20, y + 164, 540, 27, option.subtitle, "#f8fafc", "rectangle", {
+        font_size: 14, text_color: "#475569", stroke: "#f8fafc", text_align: "left", bold: false,
+      });
+      addIcon(option.icon, x + 525, y + 103, 42, "#ffffff");
+      features.forEach((feature, featureIndex) => {
+        const rowY = y + 200 + featureIndex * 48;
+        addShape(x + 18, rowY, 564, 40, feature, "#ffffff", "rectangle", {
+          font_size: 14, text_color: "#334155", stroke: "#e2e8f0", text_align: "left", bold: false,
+        });
+        addShape(x + 390, rowY + 5, 170, 30, option.values[featureIndex]!, option.fill, "rectangle", {
+          font_size: 13, text_color: option.accent, stroke: option.fill,
+        });
+      });
+    });
+    addShape(760, y + 225, 80, 80, "VS", "#0f172a", "circle", {
+      font_size: 18, text_color: "#ffffff", stroke: "#ffffff", stroke_width: 4,
+    });
+  } else {
+    const metrics = [
+      { label: "Engagement", value: "75%", progress: 0.75, icon: "activity" as const, accent: "#2563eb", fill: "#eff6ff", trend: "ON TRACK" },
+      { label: "Completion", value: "60%", progress: 0.6, icon: "check" as const, accent: "#059669", fill: "#ecfdf5", trend: "GROWING" },
+      { label: "Satisfaction", value: "42%", progress: 0.42, icon: "heart" as const, accent: "#d97706", fill: "#fffbeb", trend: "IN PROGRESS" },
+      { label: "Reach", value: "28%", progress: 0.28, icon: "users-round" as const, accent: "#db2777", fill: "#fdf2f8", trend: "NEW" },
+    ];
+    addHeading("The numbers behind the story", "Bring your most meaningful measures together in one clear snapshot.");
+    metrics.forEach((metric, metricIndex) => {
+      const x = 40 + metricIndex * 390;
+      addShape(x, y + 90, 350, 300, "", "#ffffff", "rectangle", { stroke: "#e2e8f0", stroke_width: 2 });
+      addShape(x, y + 90, 350, 8, "", metric.accent, "rectangle", { stroke: metric.accent });
+      addShape(x + 22, y + 112, 52, 52, "", metric.fill, "circle", { stroke: metric.fill });
+      addIcon(metric.icon, x + 32, y + 122, 32, metric.accent);
+      addShape(x + 226, y + 122, 102, 27, metric.trend, metric.fill, "rectangle", {
+        font_size: 10, text_color: metric.accent, stroke: metric.fill,
+      });
+      addShape(x + 22, y + 180, 306, 66, metric.value, "#ffffff", "rectangle", {
+        font_size: 42, text_color: "#0f172a", stroke: "#ffffff", text_align: "left",
+      });
+      addShape(x + 22, y + 246, 306, 34, metric.label, "#ffffff", "rectangle", {
+        font_size: 17, text_color: "#475569", stroke: "#ffffff", text_align: "left",
+      });
+      addShape(x + 22, y + 302, 306, 12, "", "#e2e8f0", "rectangle", { stroke: "#e2e8f0" });
+      addShape(x + 22, y + 302, 306 * metric.progress, 12, "", metric.accent, "rectangle", { stroke: metric.accent });
+      addShape(x + 22, y + 328, 306, 25, "Example value - replace with your data", "#ffffff", "rectangle", {
+        font_size: 11, text_color: "#64748b", stroke: "#ffffff", text_align: "left", bold: false,
+      });
+    });
+  }
+  return { shapes, connectors };
+}
+
 function rotatePoint(x: number, y: number, degrees: number): [number, number] {
   const radians = (degrees * Math.PI) / 180;
   return [x * Math.cos(radians) - y * Math.sin(radians), x * Math.sin(radians) + y * Math.cos(radians)];
@@ -290,7 +514,7 @@ function boundaryPoint(shape: DiagramShape, toward: DiagramShape): [number, numb
     distance = 1 / Math.sqrt((dx * dx) / (hw * hw) + (dy * dy) / (hh * hh));
   } else if (shape.kind === "diamond") {
     distance = 1 / (Math.abs(dx) / hw + Math.abs(dy) / hh);
-  } else if (shape.kind !== "rectangle" && shape.kind !== "icon") {
+  } else if (shape.kind !== "rectangle" && shape.kind !== "icon" && shape.kind !== "image") {
     const vertices: [number, number][] = shape.kind === "triangle"
       ? [[0, -hh], [hw, hh], [-hw, hh]]
       : Array.from({ length: shape.kind === "pentagon" ? 5 : 6 }, (_, index) => {
@@ -309,7 +533,7 @@ function boundaryPoint(shape: DiagramShape, toward: DiagramShape): [number, numb
 }
 
 function ShapeDrawing({ shape }: { shape: DiagramShape }) {
-  if (shape.kind === "icon") {
+  if (shape.kind === "icon" || shape.kind === "image") {
     return <Rect width={shape.width} height={shape.height} fill="#ffffff" opacity={0.001} />;
   }
   const common = { fill: shape.fill, stroke: shape.stroke, strokeWidth: shape.stroke_width, lineJoin: "round" as const };
@@ -335,10 +559,12 @@ function ShapeDrawing({ shape }: { shape: DiagramShape }) {
 export function DiagramCanvas({
   value,
   onChange,
+  onUploadImage,
   readOnly = false,
 }: {
   value: DiagramDocumentInput | null | undefined;
   onChange?: (document: DiagramDocument) => void;
+  onUploadImage?: (document: DiagramDocument, shapeId: string, file: File) => Promise<string>;
   readOnly?: boolean;
 }) {
   const initial = value ?? { version: 1 as const, shapes: [], connectors: [], lines: [] };
@@ -355,6 +581,9 @@ export function DiagramCanvas({
   const [snapPreview, setSnapPreview] = useState<{ x: number; y: number } | null>(null);
   const [hasCopiedShape, setHasCopiedShape] = useState(false);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [infographicPickerOpen, setInfographicPickerOpen] = useState(false);
+  const [uploadingImageId, setUploadingImageId] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [iconSearch, setIconSearch] = useState("");
   const [viewportWidth, setViewportWidth] = useState(CANVAS_WIDTH);
   const [readOnlyZoom, setReadOnlyZoom] = useState(1);
@@ -364,6 +593,7 @@ export function DiagramCanvas({
   const canvasRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const editorPanelRef = useRef<HTMLDivElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const cancelTextEditRef = useRef(false);
   const transformerRef = useRef<Konva.Transformer>(null);
   const shapeRefs = useRef(new Map<string, Konva.Group>());
@@ -472,6 +702,60 @@ export function DiagramCanvas({
     setLineTool(null);
     setIconPickerOpen(false);
     setIconSearch("");
+  }
+
+  function addInfographic(template: InfographicTemplate) {
+    const current = documentRef.current;
+    const templateHeights: Record<InfographicTemplate, number> = {
+      process: 430, timeline: 360, comparison: 480, stats: 430,
+    };
+    const top = Math.min(MAX_CANVAS_HEIGHT - templateHeights[template], canvasHeight(current) + 40);
+    const added = makeInfographicTemplate(template, current.shapes.length, top);
+    commit({
+      ...current,
+      shapes: [...current.shapes, ...added.shapes],
+      connectors: [...current.connectors, ...added.connectors],
+    });
+    const firstShape = added.shapes[0];
+    if (firstShape) {
+      setSelected({ kind: "shape", id: firstShape.id });
+      setSelectedShapeIds([firstShape.id]);
+      setSelectedLineIds([]);
+      setSelectedConnectorIds([]);
+    }
+    setInfographicPickerOpen(false);
+  }
+
+  async function handleImageUpload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !onUploadImage) return;
+    const current = documentRef.current;
+    const existing = selectedShapeIds
+      .map((id) => current.shapes.find((shape) => shape.id === id))
+      .find((shape) => shape?.kind === "image");
+    const shape = existing ?? makeImageShape(
+      current.shapes.length,
+      Math.min(MAX_CANVAS_HEIGHT - 150, canvasHeight(current) + 24),
+    );
+    const next = existing
+      ? current
+      : { ...current, shapes: [...current.shapes, shape] };
+    if (!existing) commit(next);
+    setSelected({ kind: "shape", id: shape.id });
+    setSelectedShapeIds([shape.id]);
+    setSelectedLineIds([]);
+    setSelectedConnectorIds([]);
+    setUploadingImageId(shape.id);
+    setUploadError(null);
+    try {
+      const imageUrl = await onUploadImage(next, shape.id, file);
+      updateShape(shape.id, { image_url: imageUrl });
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : "The image could not be uploaded.");
+    } finally {
+      setUploadingImageId(null);
+    }
   }
 
   function copySelectedShape() {
@@ -854,6 +1138,13 @@ export function DiagramCanvas({
               </button>
             ))}
             <button type="button" onClick={() => setIconPickerOpen(true)} className="rounded border border-border px-2 py-1 text-xs hover:bg-muted">Add icon</button>
+            <button type="button" onClick={() => setInfographicPickerOpen(true)} className="rounded border border-border px-2 py-1 text-xs hover:bg-muted">Add infographic</button>
+            {onUploadImage && <>
+              <input ref={imageInputRef} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={handleImageUpload} />
+              <button type="button" onClick={() => imageInputRef.current?.click()} disabled={uploadingImageId !== null} className="rounded border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-40">
+                {uploadingImageId ? "Uploading image..." : selectedShape?.kind === "image" ? "Replace image" : "Upload image"}
+              </button>
+            </>}
             {([
               ["line", "Line"], ["start-arrow", "Left arrow"], ["end-arrow", "Right arrow"], ["both-arrows", "Both arrows"],
             ] as const).map(([tool, label]) => (
@@ -873,12 +1164,15 @@ export function DiagramCanvas({
               <button type="button" onClick={() => moveSelectedLayer("forward")} disabled={document.shapes.at(-1)?.id === selectedShape.id} className="rounded border border-border px-2 py-1 text-xs disabled:opacity-40">Bring forward</button>
             </>}
           </div>
+          {uploadError && <p role="alert" className="text-xs text-destructive">{uploadError}</p>}
           {lineTool && <p className="text-xs text-muted-foreground">Drag on the canvas to draw a line. Endpoints snap to nearby shape outlines; drag an endpoint away to detach it.</p>}
           {selectedShape && (
             <div className="flex flex-wrap items-center gap-2 rounded border border-border bg-muted/40 p-2">
               {selectedShape.kind === "icon" ? <>
                 <label className="flex items-center gap-1 text-xs">Icon color <input aria-label="Icon color" type="color" value={selectedShape.text_color} onChange={(event) => updateShape(selectedShape.id, { text_color: event.target.value })} /></label>
                 <label className="flex items-center gap-1 text-xs">Stroke <input aria-label="Icon stroke width" type="number" min={1} max={10} value={selectedShape.stroke_width} onChange={(event) => updateShape(selectedShape.id, { stroke_width: Math.max(1, Math.min(10, Number(event.target.value) || 1)) })} className="h-7 w-14 rounded border border-border bg-background px-1" /></label>
+              </> : selectedShape.kind === "image" ? <>
+                <span className="text-xs text-muted-foreground">Resize or rotate the image on the canvas. Use Upload image to replace it.</span>
               </> : <>
                 <button type="button" onClick={() => editShapeText(selectedShape)} className="rounded border border-border px-2 py-1 text-xs hover:bg-muted">Edit text</button>
                 <label className="flex items-center gap-1 text-xs">Text color <input aria-label="Shape text color" type="color" value={selectedShape.text_color} onChange={(event) => updateShape(selectedShape.id, { text_color: event.target.value })} /></label>
@@ -1009,7 +1303,7 @@ export function DiagramCanvas({
                 onTransformEnd={finishShapeTransform}
               >
                 <ShapeDrawing shape={shape} />
-                {shape.kind !== "icon" && !shape.text_html && <Text x={10} y={10} width={shape.width - 20} height={shape.height - 20} text={shape.text} align={shape.text_align} verticalAlign={shape.text_vertical_align} fontSize={shape.font_size} fontFamily={shape.font_family} fontStyle={`${shape.bold ? "bold" : ""}${shape.italic ? " italic" : ""}`.trim() || "normal"} lineHeight={1.2} fill={shape.text_color} wrap="word" listening={false} />}
+                {shape.kind !== "icon" && shape.kind !== "image" && !shape.text_html && <Text x={10} y={10} width={shape.width - 20} height={shape.height - 20} text={shape.text} align={shape.text_align} verticalAlign={shape.text_vertical_align} fontSize={shape.font_size} fontFamily={shape.font_family} fontStyle={`${shape.bold ? "bold" : ""}${shape.italic ? " italic" : ""}`.trim() || "normal"} lineHeight={1.2} fill={shape.text_color} wrap="word" listening={false} />}
               </Group>
             ))}
             {document.lines.map((line) => {
@@ -1072,6 +1366,13 @@ export function DiagramCanvas({
             <Icon size={iconSize} color={shape.text_color} strokeWidth={shape.stroke_width} />
           </div>;
         })}
+        {document.shapes.filter((shape) => shape.kind === "image").map((shape) => (
+          <div key={`image-${shape.id}`} aria-hidden="true" className={`pointer-events-none absolute overflow-hidden rounded ${shape.image_url ? "" : "border border-dashed border-slate-400"}`} style={{ left: shape.x * stageScale, top: shape.y * stageScale, width: shape.width * stageScale, height: shape.height * stageScale, transform: `rotate(${shape.rotation}deg)` }}>
+            {shape.image_url
+              ? <img src={shape.image_url} alt="" draggable={false} className="h-full w-full object-contain" />
+              : <div className="flex h-full items-center justify-center bg-slate-50 text-xs text-slate-500">Upload an image</div>}
+          </div>
+        ))}
         {document.shapes.filter((shape) => shape.text_html).map((shape) => {
           const scale = stageScale;
           const safeHtml = linkifyPlainUrls(scaleShapeHtmlFontSizes(sanitizeShapeHtml(shape.text_html!), scale));
@@ -1109,8 +1410,29 @@ export function DiagramCanvas({
           {DIAGRAM_ICON_NAMES.every((name) => !iconLabel(name).toLowerCase().includes(iconSearch.trim().toLowerCase())) && <p className="text-sm text-muted-foreground">No icons match your search.</p>}
         </div>
       </Dialog>
+      <Dialog
+        open={infographicPickerOpen}
+        onClose={() => setInfographicPickerOpen(false)}
+        title="Add an infographic"
+        description="Choose a starter layout. Each shape and connector can be edited after adding it."
+        className="max-w-2xl"
+      >
+        <div className="grid gap-2 sm:grid-cols-2">
+          {([
+            ["process", "Process flow", "A colorful, four-stage workflow with icons and guidance"],
+            ["timeline", "Timeline", "Four milestone cards connected by a visual timeline"],
+            ["comparison", "Comparison", "Two polished option cards with scannable feature rows"],
+            ["stats", "Statistics", "A KPI dashboard with progress bars and sample metrics"],
+          ] as const).map(([template, label, description]) => (
+            <button key={template} type="button" onClick={() => addInfographic(template)} className="rounded-md border border-border p-4 text-left hover:border-accent hover:bg-muted">
+              <span className="block text-sm font-semibold">{label}</span>
+              <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">{description}</span>
+            </button>
+          ))}
+        </div>
+      </Dialog>
       <ul className="sr-only" aria-label="Diagram contents">
-        {document.shapes.map((shape) => <li key={shape.id}>{shape.kind === "icon" ? `${iconLabel(shape.icon_name ?? "briefcase")} icon` : `${shape.kind}: ${shape.text || "no text"}`}</li>)}
+        {document.shapes.map((shape) => <li key={shape.id}>{shape.kind === "icon" ? `${iconLabel(shape.icon_name ?? "briefcase")} icon` : shape.kind === "image" ? "Uploaded infographic image" : `${shape.kind}: ${shape.text || "no text"}`}</li>)}
         {document.connectors.map((edge) => {
           const source = targetById.get(edge.source_id)?.text || "shape";
           const target = targetById.get(edge.target_id)?.text || "shape";

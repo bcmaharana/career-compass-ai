@@ -22,6 +22,7 @@ from app.api.dependencies import (
     get_public_sharing_service,
 )
 from app.api.v1.career_profile.schemas import MoveRequest
+from app.api.v1.diagram_schemas import DiagramDataPayload
 from app.api.v1.interview_prep.schemas import (
     AddFollowUpQuestionRequest,
     ArticleBlockPayload,
@@ -59,7 +60,24 @@ from app.domain.interview_prep.entities import (
 router = APIRouter(tags=["interview-prep"])
 
 
-def _article_column_payload(column: ArticleColumn, image_urls: dict[UUID, str]) -> ArticleColumnPayload:
+def _article_column_payload(
+    column: ArticleColumn,
+    image_urls: dict[UUID, str],
+    diagram_image_urls: dict[tuple[UUID, UUID], str],
+) -> ArticleColumnPayload:
+    diagram_data = column.diagram_data
+    if isinstance(diagram_data, dict):
+        shapes = []
+        raw_shapes = diagram_data.get("shapes")
+        for raw_shape in raw_shapes if isinstance(raw_shapes, list) else []:
+            if not isinstance(raw_shape, dict):
+                continue
+            shape = {**raw_shape}
+            shape_id = shape.get("id")
+            if shape.get("kind") == "image" and shape_id:
+                shape["image_url"] = diagram_image_urls.get((column.id, UUID(str(shape_id))))
+            shapes.append(shape)
+        diagram_data = {**diagram_data, "shapes": shapes}
     return ArticleColumnPayload(
         id=column.id,
         type=column.type,
@@ -67,7 +85,9 @@ def _article_column_payload(column: ArticleColumn, image_urls: dict[UUID, str]) 
         show_background=column.show_background,
         background_color=column.background_color,
         html=column.html,
-        diagram_data=column.diagram_data,
+        diagram_data=(
+            DiagramDataPayload.model_validate(diagram_data) if diagram_data is not None else None
+        ),
         image_url=image_urls.get(column.id),
         video_embed_url=column.video_embed_url,
         article_topic_id=column.article_topic_id,
@@ -96,6 +116,7 @@ async def _topic_response(
     service: InterviewTopicService, share_links: PublicShareLinkService, topic: InterviewTopic
 ) -> InterviewTopicResponse:
     image_urls = await service.get_presigned_image_urls(topic)
+    diagram_image_urls = await service.get_presigned_diagram_image_urls(topic)
     share_key = await share_links.get_existing_key(
         resource_type="interview_topic", resource_id=topic.id
     )
@@ -106,7 +127,10 @@ async def _topic_response(
         blocks=[
             ArticleBlockPayload(
                 id=block.id,
-                columns=[_article_column_payload(column, image_urls) for column in block.columns],
+                columns=[
+                    _article_column_payload(column, image_urls, diagram_image_urls)
+                    for column in block.columns
+                ],
             )
             for block in topic.blocks
         ],
@@ -257,6 +281,32 @@ async def upload_interview_topic_column_image(
         user_id=UUID(identity.user_id),
         topic_id=topic_id,
         column_id=column_id,
+        content=content,
+        content_type=file.content_type or "application/octet-stream",
+    )
+    return await _topic_response(service, share_links, topic)
+
+
+@router.post(
+    "/interview-prep/topics/{topic_id}/blocks/{column_id}/diagrams/{shape_id}/image",
+    response_model=InterviewTopicResponse,
+)
+async def upload_interview_topic_diagram_image(
+    topic_id: UUID,
+    column_id: UUID,
+    shape_id: UUID,
+    file: UploadFile,
+    identity: IdentityClaims = Depends(get_current_identity),
+    service: InterviewTopicService = Depends(get_interview_topic_service),
+    share_links: PublicShareLinkService = Depends(get_public_share_link_service),
+) -> InterviewTopicResponse:
+    content = await file.read()
+    topic = await service.upload_diagram_image(
+        tenant_id=UUID(identity.tenant_id),
+        user_id=UUID(identity.user_id),
+        topic_id=topic_id,
+        column_id=column_id,
+        shape_id=shape_id,
         content=content,
         content_type=file.content_type or "application/octet-stream",
     )

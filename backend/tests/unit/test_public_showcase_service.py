@@ -567,6 +567,28 @@ class TestGetArticle:
         image_column = ArticleColumn(
             id=uuid.uuid4(), type="image", label="Photo", image_key="interview-topics/x.jpg"
         )
+        diagram_column_id, diagram_image_id = uuid.uuid4(), uuid.uuid4()
+        diagram_column = ArticleColumn(
+            id=diagram_column_id,
+            type="diagram",
+            label="Infographic",
+            diagram_data={
+                "version": 1,
+                "shapes": [
+                    {
+                        "id": str(diagram_image_id),
+                        "kind": "image",
+                        "x": 20,
+                        "y": 20,
+                        "width": 220,
+                        "height": 150,
+                        "image_key": "interview-topics/x/diagram-image.png",
+                    }
+                ],
+                "connectors": [],
+                "lines": [],
+            },
+        )
         topic = InterviewTopic(
             id=uuid.uuid4(),
             tenant_id=tenant_id,
@@ -580,6 +602,7 @@ class TestGetArticle:
                     ],
                 ),
                 ArticleBlock(id=uuid.uuid4(), columns=[image_column]),
+                ArticleBlock(id=uuid.uuid4(), columns=[diagram_column]),
             ],
             scope_target_role_ids=[None],
             created_at=datetime.now(UTC),
@@ -603,3 +626,6 @@ class TestGetArticle:
         assert view.topic.name == "System Design"
         assert view.owner_handle == "JR"
         assert view.image_urls[image_column.id] == "https://example.test/interview-topics/x.jpg"
+        assert view.diagram_image_urls[(diagram_column_id, diagram_image_id)] == (
+            "https://example.test/interview-topics/x/diagram-image.png"
+        )

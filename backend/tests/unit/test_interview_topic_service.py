@@ -46,6 +46,40 @@ def _image_block(*, image_key: str | None = None, label: str = "Image") -> Artic
     )
 
 
+def _diagram_block(
+    *,
+    shape_id: uuid.UUID | None = None,
+    image_key: str | None = None,
+) -> ArticleBlock:
+    image_id = shape_id or uuid.uuid4()
+    return ArticleBlock(
+        id=uuid.uuid4(),
+        columns=[
+            ArticleColumn(
+                id=uuid.uuid4(),
+                type="diagram",
+                label="Infographic",
+                diagram_data={
+                    "version": 1,
+                    "shapes": [
+                        {
+                            "id": str(image_id),
+                            "kind": "image",
+                            "x": 40,
+                            "y": 60,
+                            "width": 220,
+                            "height": 150,
+                            "image_key": image_key,
+                        }
+                    ],
+                    "connectors": [],
+                    "lines": [],
+                },
+            )
+        ],
+    )
+
+
 def _external_link_block(url: str, label: str) -> ArticleBlock:
     return ArticleBlock(
         id=uuid.uuid4(),
@@ -694,6 +728,105 @@ class TestUploadImage:
                 content=b"x" * (MAX_IMAGE_SIZE_BYTES + 1),
                 content_type="image/png",
             )
+
+
+class TestUploadDiagramImage:
+    async def test_uploads_an_image_shape_and_resolves_its_url(self) -> None:
+        tenant_id, user_id = uuid.uuid4(), uuid.uuid4()
+        repo = FakeInterviewTopicRepository()
+        shape_id = uuid.uuid4()
+        diagram = _diagram_block(shape_id=shape_id)
+        topic = await repo.create(_make_topic(tenant_id, user_id, blocks=[diagram]))
+        column = diagram.columns[0]
+        storage = FakePrivateObjectStorage()
+        service = InterviewTopicService(repo, storage)
+
+        updated = await service.upload_diagram_image(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            topic_id=topic.id,
+            column_id=column.id,
+            shape_id=shape_id,
+            content=b"fake-image",
+            content_type="image/png",
+        )
+
+        shape = updated.blocks[0].columns[0].diagram_data["shapes"][0]
+        key = shape["image_key"]
+        assert key == f"interview-topics/{tenant_id}/{topic.id}/diagrams/{column.id}/{shape_id}.png"
+        assert key in storage.uploaded
+        urls = await service.get_presigned_diagram_image_urls(updated)
+        assert (column.id, shape_id) in urls
+        assert key in urls[(column.id, shape_id)]
+
+    async def test_update_preserves_uploaded_image_key_and_deletes_removed_image(self) -> None:
+        tenant_id, user_id = uuid.uuid4(), uuid.uuid4()
+        repo = FakeInterviewTopicRepository()
+        shape_id = uuid.uuid4()
+        diagram = _diagram_block(
+            shape_id=shape_id,
+            image_key="interview-topics/diagram/keep.png",
+        )
+        topic = await repo.create(_make_topic(tenant_id, user_id, blocks=[diagram]))
+        storage = FakePrivateObjectStorage()
+        service = InterviewTopicService(repo, storage)
+        column = diagram.columns[0]
+        image_shape = {
+            "id": str(shape_id),
+            "kind": "image",
+            "x": 40,
+            "y": 60,
+            "width": 220,
+            "height": 150,
+        }
+
+        updated = await service.update(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            topic_id=topic.id,
+            name=topic.name,
+            section=None,
+            blocks=[
+                ArticleBlock(
+                    id=diagram.id,
+                    columns=[
+                        ArticleColumn(
+                            id=column.id,
+                            type="diagram",
+                            label=column.label,
+                            diagram_data={
+                                "version": 1,
+                                "shapes": [
+                                    {
+                                        **image_shape,
+                                        "image_key": "interview-topics/attacker.png",
+                                        "image_url": "https://example.invalid/attacker.png",
+                                    }
+                                ],
+                                "connectors": [],
+                                "lines": [],
+                            },
+                        )
+                    ],
+                )
+            ],
+            scope_target_role_ids=[None],
+        )
+
+        saved_shape = updated.blocks[0].columns[0].diagram_data["shapes"][0]
+        assert saved_shape["image_key"] == "interview-topics/diagram/keep.png"
+        assert saved_shape["image_url"] is None
+
+        await service.update(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            topic_id=topic.id,
+            name=topic.name,
+            section=None,
+            blocks=[],
+            scope_target_role_ids=[None],
+        )
+        assert "interview-topics/diagram/keep.png" in storage.deleted_keys
 
 
 class TestSetPublic:
