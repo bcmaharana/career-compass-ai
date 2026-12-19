@@ -81,6 +81,8 @@ infographic starters: a color-coded workflow with icons, a milestone timeline,
 a side-by-side comparison, and a KPI dashboard with progress bars. Each
 component remains an ordinary diagram shape, so its text, size, and position
 can be edited after insertion. KPI sample values are marked as examples.
+Diagram payloads allow dimensions down to 1 unit for thin decorative
+elements; interactive resizing still enforces a 40-unit minimum.
 Knowledge Hub article diagrams can also upload JPEG, PNG, or WebP images to
 the canvas; image objects use the private object store and are presigned when
 an article is read or shared publicly.

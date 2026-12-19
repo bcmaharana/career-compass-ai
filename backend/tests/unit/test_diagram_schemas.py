@@ -44,6 +44,26 @@ def test_diagram_accepts_shapes_and_attached_arrow() -> None:
     assert diagram.connectors[0].arrow is True
 
 
+def test_diagram_accepts_thin_decorative_shapes() -> None:
+    diagram = DiagramDataPayload.model_validate(
+        {
+            "shapes": [
+                {
+                    "id": str(uuid4()),
+                    "kind": "rectangle",
+                    "x": 40,
+                    "y": 60,
+                    "width": 12,
+                    "height": 5,
+                }
+            ]
+        }
+    )
+
+    assert diagram.shapes[0].width == 12
+    assert diagram.shapes[0].height == 5
+
+
 def test_diagram_accepts_catalog_icon_shapes() -> None:
     diagram = DiagramDataPayload.model_validate(
         {
