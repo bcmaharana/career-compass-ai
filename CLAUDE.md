@@ -4164,6 +4164,25 @@ Known environment gotchas already solved, don't reintroduce:
   All services are running and `https://career.scaledbrain.com/profile` returns
   HTTP 200.
 
+## 2026-12-19 — Knowledge Hub infographic templates
+
+- The diagram editor has a searchable 62-icon catalog and four editable
+  infographic starters: a four-stage workflow, milestone timeline,
+  comparison cards, and KPI dashboard. The KPI template's sample values are
+  explicitly labeled. Knowledge Hub article diagrams support JPEG, PNG, and
+  WebP image uploads (5 MB maximum); image assets are private, receive fresh
+  signed URLs for article/public reads, and are cleaned up when removed or
+  when the owning account is deleted.
+- The frontend production build passed. The focused backend suite passed
+  (64 tests), as did targeted mypy and Ruff checks (excluding existing
+  E501/UP037 findings in the selected files).
+- Commits `385b018` and `f65012b` were pushed to `origin/main` and deployed
+  to the Oracle VM with `infra/oracle-start.sh`. The follow-up allows
+  dimensions down to 1 unit for decorative infographic shapes. The backend
+  accepts a 12x5 shape, production containers are running, and
+  `https://career.simpleleanagile.com/` returned HTTP 200.
+- Architecture documentation is in `docs/architecture/frontend-architecture.md`.
+
 ## 2026-10-07 — clickable URLs in rich text
 
 - Bare `http://` and `https://` URLs in saved rich-text content now render
