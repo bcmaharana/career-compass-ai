@@ -1,4 +1,7 @@
+import { toAuthenticatedUser, useRestoreSession } from "@/api/queries/auth";
+import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/stores/auth-store";
+import { useEffect } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 
 /**
@@ -6,17 +9,61 @@ import { Navigate, Outlet, useLocation } from "react-router-dom";
  * auth store — not straight to /login, so an unauthenticated visitor
  * hitting a deep link sees the pitch/CTAs rather than a bare login form.
  *
- * Checks only for a token's *presence*, not its validity — an expired or
- * revoked token still reaches a protected route here, but the first API
- * call it makes will 401 and apiClient (api/client.ts) clears the stale
- * session automatically, which then bounces the user back to "/" on the
- * next render. This keeps the guard itself simple and synchronous rather
- * than needing to await a token-verification call before rendering
- * anything.
+ * The initial session check is asynchronous: it asks the backend to
+ * restore a valid session from its HttpOnly cookie before deciding
+ * whether to render protected content or redirect to "/".
  */
 export function ProtectedRoute() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const hasInitializedSession = useAuthStore((state) => state.hasInitializedSession);
+  const setSession = useAuthStore((state) => state.setSession);
+  const markSessionInitialized = useAuthStore((state) => state.markSessionInitialized);
   const location = useLocation();
+  const sessionRestore = useRestoreSession();
+
+  useEffect(() => {
+    if (!sessionRestore.isSuccess) return;
+
+    if (sessionRestore.data) {
+      setSession(
+        sessionRestore.data.access_token,
+        toAuthenticatedUser(sessionRestore.data),
+      );
+    } else {
+      markSessionInitialized();
+    }
+  }, [
+    markSessionInitialized,
+    sessionRestore.data,
+    sessionRestore.isSuccess,
+    setSession,
+  ]);
+
+  if (!hasInitializedSession) {
+    if (sessionRestore.isError) {
+      return (
+        <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-4">
+          <p role="alert" className="text-sm text-destructive">
+            {sessionRestore.error instanceof Error
+              ? sessionRestore.error.message
+              : "Could not restore your session."}
+          </p>
+          <Button variant="outline" onClick={() => void sessionRestore.refetch()}>
+            Retry
+          </Button>
+        </main>
+      );
+    }
+
+    return (
+      <div
+        role="status"
+        className="flex min-h-screen items-center justify-center text-sm text-muted-foreground"
+      >
+        Restoring your session...
+      </div>
+    );
+  }
 
   if (!isAuthenticated) {
     return <Navigate to="/" state={{ from: location }} replace />;

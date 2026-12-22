@@ -9,12 +9,16 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Cookie, Depends, Response, status
 
+from app.adapters.identity_providers.internal_jwt import verify_access_token
 from app.adapters.identity_providers.platform_deletion_verifier import (
     verify_platform_deletion_assertion,
 )
 from app.api.dependencies import (
+    SESSION_COOKIE_NAME,
+    _refresh_token_if_stale,
+    clear_session_cookie,
     get_authenticate_user_service,
     get_current_identity,
     get_current_user_service,
@@ -29,6 +33,7 @@ from app.api.dependencies import (
     get_update_user_profile_service,
     get_verify_signup_service,
     require_permission,
+    set_session_cookie,
 )
 from app.api.v1.identity.schemas import (
     AuditEventResponse,
@@ -62,6 +67,7 @@ from app.application.identity.request_organization_signup import (
 from app.application.identity.request_personal_signup import RequestPersonalSignupService
 from app.application.identity.update_user_profile import UpdateUserProfileService
 from app.application.identity.verify_signup import VerifySignupService
+from app.core.exceptions import UnauthorizedError
 from app.core.identity_provider_interface import IdentityClaims
 
 router = APIRouter(prefix="/identity", tags=["identity"])
@@ -121,7 +127,8 @@ async def signup_organization(
     return SignupRequestResponse()
 
 
-def _login_response(result: LoginResult) -> LoginResponse:
+def _login_response(result: LoginResult, response: Response) -> LoginResponse:
+    set_session_cookie(response, result.access_token)
     return LoginResponse(
         access_token=result.access_token,
         token_type=result.token_type,
@@ -140,28 +147,31 @@ def _login_response(result: LoginResult) -> LoginResponse:
 @router.post("/login", response_model=LoginResponse)
 async def login(
     request: LoginRequest,
+    response: Response,
     service: AuthenticateUserService = Depends(get_authenticate_user_service),
 ) -> LoginResponse:
     result = await service.execute(
         subdomain=request.subdomain, email=request.email, password=request.password
     )
-    return _login_response(result)
+    return _login_response(result, response)
 
 
 @router.post("/login/phone", response_model=LoginResponse)
 async def login_phone(
     request: PhoneLoginRequest,
+    response: Response,
     service: AuthenticateUserService = Depends(get_authenticate_user_service),
 ) -> LoginResponse:
     result = await service.execute_phone(
         subdomain=request.subdomain, firebase_id_token=request.firebase_id_token
     )
-    return _login_response(result)
+    return _login_response(result, response)
 
 
 @router.post("/platform-handoff", response_model=LoginResponse)
 async def platform_handoff(
     request: PlatformHandoffRequest,
+    response: Response,
     service: PlatformHandoffService = Depends(get_platform_handoff_service),
 ) -> LoginResponse:
     """Exchanges a Platform Identity token for a normal local Career
@@ -172,7 +182,7 @@ async def platform_handoff(
     result = await service.execute(
         platform_token=request.platform_token, requested_scope=request.org_id
     )
-    return _login_response(result)
+    return _login_response(result, response)
 
 
 @router.post("/platform-account-deleted", status_code=status.HTTP_204_NO_CONTENT)
@@ -196,10 +206,54 @@ async def platform_account_deleted(
 @router.post("/signup/verify", response_model=LoginResponse)
 async def signup_verify(
     request: VerifySignupRequest,
+    response: Response,
     service: VerifySignupService = Depends(get_verify_signup_service),
 ) -> LoginResponse:
     result = await service.execute(token=request.token)
-    return _login_response(result)
+    return _login_response(result, response)
+
+
+@router.post(
+    "/session",
+    response_model=LoginResponse,
+    responses={204: {"description": "No active session"}},
+)
+async def restore_session(
+    response: Response,
+    session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+) -> LoginResponse | Response:
+    if not session_token:
+        response.status_code = status.HTTP_204_NO_CONTENT
+        return response
+
+    try:
+        identity = verify_access_token(session_token)
+    except UnauthorizedError:
+        clear_session_cookie(response)
+        response.status_code = status.HTTP_204_NO_CONTENT
+        return response
+
+    refreshed_token = _refresh_token_if_stale(session_token, identity, response)
+    return LoginResponse(
+        access_token=refreshed_token or session_token,
+        token_type="bearer",
+        user_id=UUID(identity.user_id),
+        tenant_id=UUID(identity.tenant_id),
+        email=identity.email,
+        full_name=identity.full_name,
+        first_name=identity.first_name,
+        last_name=identity.last_name,
+        salutation=identity.salutation,
+        last_login_at=identity.last_login_at,
+        roles=list(identity.roles),
+    )
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(response: Response) -> Response:
+    clear_session_cookie(response)
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
 
 
 @router.get("/me", response_model=CurrentUserResponse)

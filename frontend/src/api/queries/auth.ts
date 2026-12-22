@@ -15,7 +15,7 @@ type SignupRequestResponse = components["schemas"]["SignupRequestResponse"];
 type VerifySignupRequest = components["schemas"]["VerifySignupRequest"];
 type PlatformHandoffRequest = components["schemas"]["PlatformHandoffRequest"];
 
-function toAuthenticatedUser(data: LoginResponse): AuthenticatedUser {
+export function toAuthenticatedUser(data: LoginResponse): AuthenticatedUser {
   return {
     id: data.user_id,
     email: data.email,
@@ -26,6 +26,20 @@ function toAuthenticatedUser(data: LoginResponse): AuthenticatedUser {
     tenantId: data.tenant_id,
     lastLoginAt: data.last_login_at,
   };
+}
+
+export function useRestoreSession() {
+  const hasInitializedSession = useAuthStore((state) => state.hasInitializedSession);
+
+  return useQuery({
+    queryKey: ["identity", "session"],
+    queryFn: async () =>
+      (await apiClient.post<LoginResponse | undefined>("/api/v1/identity/session")) ?? null,
+    enabled: !hasInitializedSession,
+    retry: false,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  });
 }
 
 /**

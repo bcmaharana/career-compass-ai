@@ -176,6 +176,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/identity/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Session */
+        post: operations["restore_session_api_v1_identity_session_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/identity/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Logout */
+        post: operations["logout_api_v1_identity_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/identity/me": {
         parameters: {
             query?: never;
@@ -2832,7 +2866,7 @@ export interface components {
              * Does Not Expire
              * @default false
              */
-            does_not_expire?: boolean;
+            does_not_expire: boolean;
             /** Credential Id */
             credential_id?: string | null;
             /** Credential Url */
@@ -3173,16 +3207,9 @@ export interface components {
             /** Lines */
             lines?: components["schemas"]["DiagramLinePayload"][];
         };
-        /** DiagramPointPayload */
-        DiagramPointPayload: {
-            /** X */
-            x: number;
-            /** Y */
-            y: number;
-        };
         /**
          * DiagramLinePayload
-         * @description A manually drawn line whose endpoints may stay attached to shape outlines.
+         * @description A drawn line with optional route points and shape-attached endpoints.
          */
         DiagramLinePayload: {
             /**
@@ -3192,6 +3219,7 @@ export interface components {
             id: string;
             /**
              * Route
+             * @default orthogonal
              * @enum {string}
              */
             route: "straight" | "curve" | "orthogonal";
@@ -3237,6 +3265,13 @@ export interface components {
             end_anchor_y?: number | null;
             /** Waypoints */
             waypoints?: components["schemas"]["DiagramPointPayload"][] | null;
+        };
+        /** DiagramPointPayload */
+        DiagramPointPayload: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
         };
         /** DiagramShapePayload */
         "DiagramShapePayload-Input": {
@@ -5813,6 +5848,62 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    restore_session_api_v1_identity_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                ccai_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            /** @description No active session */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_api_v1_identity_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

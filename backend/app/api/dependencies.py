@@ -209,6 +209,29 @@ from app.domain.identity.entities import Role
 
 logger = get_logger(__name__)
 _bearer_scheme = HTTPBearer(auto_error=False)
+SESSION_COOKIE_NAME = "ccai_session"
+SESSION_COOKIE_PATH = "/api/v1/identity"
+
+
+def set_session_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=get_settings().is_production,
+        samesite="lax",
+        path=SESSION_COOKIE_PATH,
+    )
+
+
+def clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        httponly=True,
+        secure=get_settings().is_production,
+        samesite="lax",
+        path=SESSION_COOKIE_PATH,
+    )
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
@@ -235,16 +258,11 @@ async def get_current_identity(
 
     Also implements a sliding session: if the token is past the halfway
     point of its lifetime, a fresh one is minted and returned via the
-    `X-Refreshed-Token` response header. The frontend's apiClient checks
-    for this header on every response and silently swaps in the new
-    token (see frontend/src/api/client.ts). This is deliberately not a
-    separate refresh-token endpoint/flow (see
-    docs/adr/ADR-003-authentication-strategy.md) — it reuses the
-    already-verified access token's own claims, so a session only
-    extends as a side effect of the user actually doing something, and
-    a truly idle session still expires exactly as before. A user
-    actively adding/editing data (hitting the API repeatedly) never
-    reaches the original fixed expiry; someone who walks away does.
+    `X-Refreshed-Token` response header and HttpOnly session cookie. The
+    frontend swaps in the new token and uses that cookie to restore the
+    session after a page reload. This reuses the already-verified access
+    token's claims, so a session only extends as a side effect of active
+    API use and a truly idle session still expires on schedule.
     """
     if credentials is None:
         raise UnauthorizedError("Missing bearer token.", code="MISSING_TOKEN")
@@ -254,21 +272,23 @@ async def get_current_identity(
     return identity
 
 
-def _refresh_token_if_stale(token: str, identity: IdentityClaims, response: Response) -> None:
+def _refresh_token_if_stale(
+    token: str, identity: IdentityClaims, response: Response
+) -> str | None:
     settings = get_settings()
     try:
         payload = decode_access_token(token)
     except Exception:  # noqa: BLE001 -- already verified above; defensive no-op only
-        return
+        return None
 
     issued_at = payload.get("iat")
     if issued_at is None:
-        return
+        return None
 
     age_seconds = time.time() - issued_at
     half_life_seconds = (settings.jwt_access_token_expire_minutes * 60) / 2
     if age_seconds < half_life_seconds:
-        return
+        return None
 
     refreshed_token = create_access_token(
         subject=identity.user_id,
@@ -284,6 +304,8 @@ def _refresh_token_if_stale(token: str, identity: IdentityClaims, response: Resp
         },
     )
     response.headers["X-Refreshed-Token"] = refreshed_token
+    set_session_cookie(response, refreshed_token)
+    return refreshed_token
 
 
 async def get_tenant_scoped_session(

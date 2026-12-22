@@ -1,3 +1,4 @@
+import { apiClient } from "@/api/client";
 import { useChatMessages, useLatestConversation } from "@/api/queries/chat";
 import { DesktopShell } from "@/components/layout/DesktopShell";
 import { MobileShell } from "@/components/layout/MobileShell";
@@ -60,6 +61,8 @@ export function AppShell() {
   const isMobile = useIsMobileShell();
 
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [logoutPending, setLogoutPending] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
 
   const chatMessages = useChatStore((state) => state.messages);
   const setChatMessages = useChatStore((state) => state.setMessages);
@@ -205,10 +208,24 @@ export function AppShell() {
   // of those call sites individually. The actual sign-out only runs once
   // performLogout() below is confirmed.
   function handleLogout() {
+    setLogoutError(null);
     setLogoutConfirmOpen(true);
   }
 
-  function performLogout() {
+  async function performLogout() {
+    setLogoutPending(true);
+    setLogoutError(null);
+    try {
+      await apiClient.post<void>("/api/v1/identity/logout");
+    } catch (error) {
+      setLogoutError(
+        error instanceof Error ? `Could not end the session: ${error.message}` : "Could not end the session.",
+      );
+      setLogoutPending(false);
+      return;
+    }
+
+    setLogoutPending(false);
     setLogoutConfirmOpen(false);
     clearSession();
     // The query cache is a module-level singleton, not scoped per
@@ -253,10 +270,17 @@ export function AppShell() {
 
       <ConfirmDialog
         open={logoutConfirmOpen}
-        onCancel={() => setLogoutConfirmOpen(false)}
+        onCancel={() => {
+          setLogoutError(null);
+          setLogoutConfirmOpen(false);
+        }}
         onConfirm={performLogout}
         title="Sign out?"
-        description="You'll be signed out of Career Compass AI and the Core Grid — every product you're signed into."
+        description={
+          logoutError ??
+          "You'll be signed out of Career Compass AI and the Core Grid — every product you're signed into."
+        }
+        isPending={logoutPending}
         confirmLabel="Sign out"
         confirmPendingLabel="Signing out..."
       />

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 /**
- * Authentication placeholder store.
+ * Authentication session store.
  *
  * Holds client-side session state only (access token, current user
  * summary). Deliberately a thin Zustand store, not a data-fetching layer
@@ -11,10 +11,8 @@ import { create } from "zustand";
  * what lets a future SSO/OIDC switch touch one file instead of every
  * feature (see docs/adr/ADR-003-authentication-strategy.md).
  *
- * Token is kept in memory only, not localStorage — refresh-on-reload will
- * be handled by a silent-refresh call against the backend once Phase 1's
- * refresh-token endpoint exists, not by persisting the access token
- * client-side.
+ * Access tokens stay in memory, not localStorage. A same-origin HttpOnly
+ * session cookie lets ProtectedRoute restore the session after a reload.
  */
 
 export interface AuthenticatedUser {
@@ -36,7 +34,9 @@ interface AuthState {
   accessToken: string | null;
   user: AuthenticatedUser | null;
   isAuthenticated: boolean;
+  hasInitializedSession: boolean;
   setSession: (accessToken: string, user: AuthenticatedUser) => void;
+  markSessionInitialized: () => void;
   updateAccessToken: (accessToken: string) => void;
   updateUserProfile: (
     fields: Pick<AuthenticatedUser, "fullName" | "firstName" | "lastName" | "salutation">,
@@ -48,7 +48,10 @@ export const useAuthStore = create<AuthState>((set) => ({
   accessToken: null,
   user: null,
   isAuthenticated: false,
-  setSession: (accessToken, user) => set({ accessToken, user, isAuthenticated: true }),
+  hasInitializedSession: false,
+  setSession: (accessToken, user) =>
+    set({ accessToken, user, isAuthenticated: true, hasInitializedSession: true }),
+  markSessionInitialized: () => set({ hasInitializedSession: true }),
   // Used for the sliding-session refresh (see api/client.ts) — swaps in
   // a freshly-issued token without touching `user`, since a refresh
   // doesn't change who's logged in, just how much longer they stay so.
@@ -58,5 +61,11 @@ export const useAuthStore = create<AuthState>((set) => ({
   // touch accessToken/isAuthenticated, only the display fields.
   updateUserProfile: (fields) =>
     set((state) => (state.user ? { user: { ...state.user, ...fields } } : state)),
-  clearSession: () => set({ accessToken: null, user: null, isAuthenticated: false }),
+  clearSession: () =>
+    set({
+      accessToken: null,
+      user: null,
+      isAuthenticated: false,
+      hasInitializedSession: true,
+    }),
 }));

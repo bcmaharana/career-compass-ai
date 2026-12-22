@@ -7,7 +7,7 @@ Accepted
 Enterprise customers will eventually require SSO/OIDC integration (Auth0, Okta, Azure Entra ID). Building full external-IdP integration before the platform has any real users would delay Phase 1 for capability that isn't yet needed, but designing internal auth in a way that later requires a rewrite to support SSO would be worse.
 
 ## Decision
-Define `IdentityProviderInterface` (an abstract contract) in `app/core/identity_provider_interface.py` from Phase 0. Phase 1 implements exactly one concrete provider against it — `InternalJWTProvider` (email/password, Argon2id hashing, JWT access + Redis-backed refresh tokens). External providers (`Auth0Provider`, `OktaProvider`, `AzureEntraProvider`) implement the same interface later, selected per-tenant via tenant configuration, without changing any calling code in `application/` or `api/`.
+Define `IdentityProviderInterface` (an abstract contract) in `app/core/identity_provider_interface.py` from Phase 0. Phase 1 implements exactly one concrete provider against it — `InternalJWTProvider` (email/password, Argon2id hashing, JWT access tokens with active-use sliding expiry). A same-origin HttpOnly session cookie supports restoring the in-memory access token after a page reload; tokens are not persisted in browser storage. External providers (`Auth0Provider`, `OktaProvider`, `AzureEntraProvider`) implement the same interface later, selected per-tenant via tenant configuration, without changing any calling code in `application/` or `api/`.
 
 ## Consequences
 **Positive:**
