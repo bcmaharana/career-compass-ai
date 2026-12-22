@@ -16,7 +16,7 @@ import { RichTextEditor, RICH_TEXT_CONTENT_CLASSES } from "@bcmaharana/ui-kit";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { linkifyPlainUrls } from "@/lib/linkify-plain-urls";
-import { DIAGRAM_ICON_NAMES } from "./diagram-types";
+import { DIAGRAM_ICON_NAMES, EMPTY_DIAGRAM } from "./diagram-types";
 import type { DiagramConnector, DiagramDocument, DiagramDocumentInput, DiagramIconName, DiagramLine, DiagramLineRoute, DiagramPoint, DiagramShape, DiagramShapeKind } from "./diagram-types";
 
 const CANVAS_WIDTH = 1600;
@@ -463,7 +463,12 @@ function orthogonalBends(
   return [{ x: elbowX, y: start.y }, { x: elbowX, y: end.y }];
 }
 
-function linePoints(line: RoutedLine, shapes: DiagramShape[] = [], lineObstacles: number[][] = []): number[] {
+function linePoints(
+  line: RoutedLine,
+  shapes: DiagramShape[] = [],
+  lineObstacles: number[][] = [],
+  avoidShapeObstacles = true,
+): number[] {
   if (line.route === "straight") return [line.x1, line.y1, line.x2, line.y2];
   if (line.route === "curve") {
     const [control1, control2] = curveControlPoints(line, shapes);
@@ -503,6 +508,7 @@ function linePoints(line: RoutedLine, shapes: DiagramShape[] = [], lineObstacles
     return manualPath.flatMap(({ x, y }) => [x, y]);
   }
   const fallbackPoints = [startStub, ...orthogonalBends(startStub, endStub, startPort, endPort), endStub];
+  if (!avoidShapeObstacles) return [start, ...fallbackPoints, end].flatMap(({ x, y }) => [x, y]);
   const routedStubs = routeAroundShapes(fallbackPoints, shapes, lineObstacles);
   return [start, ...routedStubs, end].flatMap(({ x, y }) => [x, y]);
 }
@@ -592,6 +598,12 @@ function routeAroundShapes(
     return count + crossings;
   }, 0);
 
+  const fallbackIsClear = points.slice(1).every((point, index) => {
+    const previous = points[index]!;
+    return !segmentBlocked(previous, point) && crossingCount(previous, point) === 0;
+  });
+  if (fallbackIsClear) return points;
+
   const nodes = new Map<string, LinePoint>();
   for (const x of xValues) for (const y of yValues) {
     const point = { x, y };
@@ -680,11 +692,15 @@ function routeAroundShapes(
   return simplified;
 }
 
-function routeLinePaths(lines: DiagramLine[], shapes: DiagramShape[]): Map<string, number[]> {
+function routeLinePaths(
+  lines: DiagramLine[],
+  shapes: DiagramShape[],
+  avoidShapeObstacles = true,
+): Map<string, number[]> {
   const paths = new Map<string, number[]>();
   const obstacles: number[][] = [];
   for (const line of lines) {
-    const points = linePoints(line, shapes, obstacles);
+    const points = linePoints(line, shapes, obstacles, avoidShapeObstacles);
     paths.set(line.id, points);
     obstacles.push(points);
   }
@@ -1118,10 +1134,9 @@ export function DiagramCanvas({
   onUploadImage?: (document: DiagramDocument, shapeId: string, file: File) => Promise<string>;
   readOnly?: boolean;
 }) {
-  const initial = value ?? { version: 1 as const, shapes: [], connectors: [], lines: [] };
-  const [document, setDocument] = useState<DiagramDocument>(() => normalizeDocument(initial));
-  const incomingDocument = normalizeDocument(initial);
-  const incomingSignature = JSON.stringify(incomingDocument);
+  const [document, setDocument] = useState<DiagramDocument>(() => normalizeDocument(value ?? EMPTY_DIAGRAM));
+  const incomingDocument = useMemo(() => normalizeDocument(value ?? EMPTY_DIAGRAM), [value]);
+  const incomingSignature = useMemo(() => JSON.stringify(incomingDocument), [incomingDocument]);
   const [selected, setSelected] = useState<SelectedItem>(null);
   const [selectedShapeIds, setSelectedShapeIds] = useState<string[]>([]);
   const [selectedLineIds, setSelectedLineIds] = useState<string[]>([]);
@@ -1139,6 +1154,7 @@ export function DiagramCanvas({
   const [iconSearch, setIconSearch] = useState("");
   const [viewportWidth, setViewportWidth] = useState(CANVAS_WIDTH);
   const [readOnlyZoom, setReadOnlyZoom] = useState(1);
+  const [isDraggingGeometry, setIsDraggingGeometry] = useState(false);
   const [editingShapeId, setEditingShapeId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
   const [editorPosition, setEditorPosition] = useState({ left: 8, top: 8 });
@@ -1149,6 +1165,7 @@ export function DiagramCanvas({
   const cancelTextEditRef = useRef(false);
   const transformerRef = useRef<Konva.Transformer>(null);
   const shapeRefs = useRef(new Map<string, Konva.Group>());
+  const routedLineCacheRef = useRef<{ signature: string; isDraggingGeometry: boolean; paths: Map<string, number[]> } | null>(null);
   const documentRef = useRef(document);
   const dragBeforeRef = useRef<DiagramDocument | null>(null);
   const lineSegmentDragRef = useRef<{
@@ -1717,9 +1734,23 @@ export function DiagramCanvas({
   const selectedConnector = selected?.kind === "connector" ? document.connectors.find((edge) => edge.id === selected.id) : undefined;
   const selectedLine = selected?.kind === "line" ? document.lines.find((line) => line.id === selected.id) : undefined;
   const targetById = new Map(document.shapes.map((shape) => [shape.id, shape]));
+  const routingSignature = useMemo(() => JSON.stringify({
+    shapes: document.shapes.map(({ id, kind, x, y, width, height, rotation }) => [id, kind, x, y, width, height, rotation]),
+    lines: document.lines.map((line) => [
+      line.id, line.route, line.x1, line.y1, line.x2, line.y2,
+      line.start_shape_id, line.start_anchor_x, line.start_anchor_y,
+      line.end_shape_id, line.end_anchor_x, line.end_anchor_y, line.waypoints,
+    ]),
+  }), [document.lines, document.shapes]);
   const routedLinePaths = useMemo(
-    () => routeLinePaths(document.lines, document.shapes),
-    [document.lines, document.shapes],
+    () => {
+      const cached = routedLineCacheRef.current;
+      if (cached?.signature === routingSignature && cached.isDraggingGeometry === isDraggingGeometry) return cached.paths;
+      const paths = routeLinePaths(document.lines, document.shapes, !isDraggingGeometry);
+      routedLineCacheRef.current = { signature: routingSignature, isDraggingGeometry, paths };
+      return paths;
+    },
+    [routingSignature, document.lines, document.shapes, isDraggingGeometry],
   );
   const sceneWidth = viewportWidth * (readOnly ? readOnlyZoom : 1);
   const stageScale = sceneWidth / CANVAS_WIDTH;
@@ -1874,7 +1905,7 @@ export function DiagramCanvas({
                 draggable={!readOnly && !lineTool}
                 onClick={(event) => !readOnly && onShapeClick(shape.id, isAdditiveSelection(event))} onTap={(event) => !readOnly && onShapeClick(shape.id, isAdditiveSelection(event))}
                 onDblClick={() => shape.kind !== "icon" && editShapeText(shape)} onDblTap={() => shape.kind !== "icon" && editShapeText(shape)}
-                onDragStart={() => { dragBeforeRef.current = copyDocument(documentRef.current); }}
+                onDragStart={() => { dragBeforeRef.current = copyDocument(documentRef.current); setIsDraggingGeometry(true); }}
                 onDragMove={(event) => {
                   const before = dragBeforeRef.current ?? documentRef.current;
                   const movingIds = new Set(selectedShapeIds.includes(shape.id) ? selectedShapeIds : [shape.id]);
@@ -1903,7 +1934,7 @@ export function DiagramCanvas({
                   const next = { ...documentRef.current, shapes, lines };
                   setLive(next, false);
                 }}
-                onDragEnd={() => { if (dragBeforeRef.current) { undoRef.current.push(dragBeforeRef.current); redoRef.current = []; dragBeforeRef.current = null; onChange?.(documentRef.current); } }}
+                onDragEnd={() => { setIsDraggingGeometry(false); if (dragBeforeRef.current) { undoRef.current.push(dragBeforeRef.current); redoRef.current = []; dragBeforeRef.current = null; onChange?.(documentRef.current); } }}
                 onTransformEnd={finishShapeTransform}
               >
                 <ShapeDrawing shape={shape} />
@@ -1939,6 +1970,7 @@ export function DiagramCanvas({
               const beginSegmentDrag = (segmentIndex: number, event: { target: Konva.Node }) => {
                 const pointer = event.target.getStage()?.getPointerPosition();
                 if (!pointer) return;
+                setIsDraggingGeometry(true);
                 const originalDocument = copyDocument(documentRef.current);
                 dragBeforeRef.current = originalDocument;
                 lineSegmentDragRef.current = {
@@ -1970,6 +2002,7 @@ export function DiagramCanvas({
               };
               const finishSegmentDrag = (event: { target: Konva.Node }) => {
                 event.target.position({ x: 0, y: 0 });
+                setIsDraggingGeometry(false);
                 const before = dragBeforeRef.current;
                 if (before && JSON.stringify(before) !== JSON.stringify(documentRef.current)) {
                   undoRef.current.push(before);
@@ -1989,6 +2022,7 @@ export function DiagramCanvas({
                 const originalDocument = copyDocument(documentRef.current);
                 const originalLine = originalDocument.lines.find((item) => item.id === line.id);
                 if (!originalLine) return;
+                setIsDraggingGeometry(true);
                 dragBeforeRef.current = originalDocument;
                 curveControlDragRef.current = {
                   lineId: line.id,
@@ -2014,6 +2048,7 @@ export function DiagramCanvas({
                 setLive(next, false);
               };
               const finishCurveControlDrag = () => {
+                setIsDraggingGeometry(false);
                 const before = dragBeforeRef.current;
                 if (before && JSON.stringify(before) !== JSON.stringify(documentRef.current)) {
                   undoRef.current.push(before);
