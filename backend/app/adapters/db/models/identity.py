@@ -131,7 +131,7 @@ class UserModel(Base):
     #: Reserved, globally-unique (case-insensitive — see the owning
     #: migration's functional index on lower(handle)) short public
     #: identifier, the first path segment of a public-sharing URL
-    #: (scaledbrain.com/{handle}/{role_tag}/{key}). Nullable — not every
+    #: (simpleleanagile.com/{handle}/{role_tag}/{key}). Nullable — not every
     #: user sets one immediately; computed lazily by
     #: UpdateUserProfileService, never backfilled in bulk.
     handle: Mapped[str | None] = mapped_column(String(32), nullable=True)

@@ -73,6 +73,7 @@ export interface DiagramLine {
   end_shape_id?: string | null;
   end_anchor_x?: number | null;
   end_anchor_y?: number | null;
+  /** Orthogonal route waypoints, or the two cubic control points for a curve. */
   waypoints?: DiagramPoint[] | null;
 }
 

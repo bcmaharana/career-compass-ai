@@ -219,7 +219,7 @@ def _build(*, email_should_fail: bool = False) -> tuple[
         users=users,
         identity_provider=identity_provider,
         email_provider=email_provider,
-        welcome_from_email="welcome@scaledbrain.com",
+        welcome_from_email="welcome@simpleleanagile.com",
     )
     return service, tenants, pending_signups, users, email_provider
 
@@ -249,7 +249,7 @@ class TestVerifySignup:
 
         assert len(email_provider.sent) == 1
         assert email_provider.sent[0].to == "jordan@example.com"
-        assert email_provider.sent[0].from_email == "welcome@scaledbrain.com"
+        assert email_provider.sent[0].from_email == "welcome@simpleleanagile.com"
 
     async def test_welcome_email_failure_does_not_block_a_successful_verification(self) -> None:
         service, _, pending_signups, _, email_provider = _build(email_should_fail=True)

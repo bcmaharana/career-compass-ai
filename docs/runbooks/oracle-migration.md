@@ -1,7 +1,14 @@
-# Runbook: Migrating Prod from this Laptop to Oracle Cloud (Always Free)
+# Historical Runbook: Migrating Prod from this Laptop to Oracle Cloud
 
-Moves `career.scaledbrain.com` from this laptop's Docker Compose stack
-+ Cloudflare Tunnel to a permanent, free Oracle Cloud VM
+This records the one-time Oracle migration and its original hostnames.
+That migration is complete. Do not rerun its historical tunnel, DNS, or
+rollback steps: Career Compass AI's current production URL is
+`https://career.simpleleanagile.com`, and the Core Grid is
+`https://simpleleanagile.com`. Use "Ongoing application deployments"
+below only for current code deployments.
+
+The original plan moved `career.scaledbrain.com` from this laptop's
+Docker Compose stack and Cloudflare Tunnel to a permanent, free Oracle Cloud VM
 (`VM.Standard.A1.Flex`, 2 OCPUs / 12 GB RAM — Oracle's Always Free
 allocation), with zero hosting cost and no dependency on this laptop
 being powered on. Does not touch dev, and does not touch the sibling
@@ -172,22 +179,35 @@ After the code is reviewed and verified locally, commit and push it to
 
 ```bash
 cd ~/career-compass-ai
+set -a
+source ./infra/.env
+set +a
 git pull --ff-only origin main
 ./infra/oracle-start.sh
 ```
+
+Important: `infra/.env` is the live production secrets file. It is the
+file that must be sourced before the deploy so Docker can read the
+`GITHUB_PACKAGES_TOKEN` for the frontend build. `infra/.env.example` is
+only a template; it is not the file used for the real Oracle deployment.
 
 `oracle-start.sh` uses both `infra/docker-compose.prod.yml` and
 `infra/docker-compose.oracle.yml`; it rebuilds and recreates the
 frontend/backend images, waits for Postgres, applies Alembic migrations,
 runs the idempotent platform seed, and waits for the frontend on port
-8080. Verify the complete stack:
+8080. Production frontend source fixes Core Grid/sign-in URLs to
+`https://simpleleanagile.com` and public share URLs to
+`https://career.simpleleanagile.com`, so stale hosting-provider variables
+cannot override these destinations. `VITE_PLATFORM_BASE_URL` and
+`VITE_PUBLIC_APP_BASE_URL` remain local-development overrides. Verify the
+complete stack:
 
 ```bash
 docker compose -f infra/docker-compose.prod.yml \
   -f infra/docker-compose.oracle.yml ps
 ```
 
-Then confirm `https://career.scaledbrain.com` returns HTTP 200. Preserve
+Then confirm `https://career.simpleleanagile.com` returns HTTP 200. Preserve
 the VM checkout's pre-existing executable-bit-only changes to
 `infra/oracle-start.sh`, `infra/oracle-stop.sh`,
 `infra/setup-cloudflared-oracle.sh`, and
@@ -196,6 +216,10 @@ deploy. The Windows `start-prod.ps1` script manages the old laptop stack
 and is not the deploy path for the live app.
 
 ## Rollback
+
+The following rollback guidance applies only to the initial Oracle
+migration immediately after its original cutover; it does not roll back
+the current domain migration.
 
 At any point before Step 6, rolling back is free — nothing on the
 laptop was ever stopped or modified. After Step 6, rolling back means

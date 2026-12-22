@@ -4,21 +4,21 @@
 # Run ONCE on the Oracle VM, after oracle-start.sh has the stack up and
 # frontend answering on 127.0.0.1:8080. Installs cloudflared and creates
 # a brand-new, SEPARATE Cloudflare Tunnel dedicated to
-# career.scaledbrain.com — deliberately not a second replica of the
+# career.simpleleanagile.com — deliberately not a second replica of the
 # laptop's existing tunnel.
 #
 # Why a separate tunnel, not reusing the laptop's: the laptop's single
 # tunnel (~/.cloudflared/config.yml there) currently routes BOTH
-# scaledbrain.com (-> localhost:8082, the Platform Identity service)
-# and career.scaledbrain.com (-> localhost:8080, this app) through one
+# simpleleanagile.com (-> localhost:8082, the Platform Identity service)
+# and career.simpleleanagile.com (-> localhost:8080, this app) through one
 # cloudflared process. Running a second cloudflared replica of that same
 # tunnel ID on this VM would not let you route one hostname to one
 # machine and the other hostname to the other — Cloudflare distributes
 # each incoming request across whichever replica happens to be
 # connected, and this VM can't serve localhost:8082 (Platform Identity
 # isn't part of this migration). A second, independent tunnel with its
-# own ingress rule for just career.scaledbrain.com avoids that entirely
-# and leaves the laptop's existing tunnel/scaledbrain.com untouched.
+# own ingress rule for just career.simpleleanagile.com avoids that entirely
+# and leaves the laptop's existing tunnel/simpleleanagile.com untouched.
 #
 # This script does everything EXCEPT the actual DNS cutover
 # (`cloudflared tunnel route dns`) — that's a real, immediate
@@ -28,7 +28,7 @@
 #
 # One step in here is genuinely interactive and cannot be scripted:
 # `cloudflared tunnel login` opens a URL you must visit in a browser (on
-# any machine) and authorize against the scaledbrain.com Cloudflare
+# any machine) and authorize against the simpleleanagile.com Cloudflare
 # account.
 #
 # Usage:
@@ -38,7 +38,7 @@
 set -euo pipefail
 
 TUNNEL_NAME="career-compass-oracle"
-HOSTNAME="career.scaledbrain.com"
+HOSTNAME="career.simpleleanagile.com"
 CONFIG_DIR="$HOME/.cloudflared"
 
 step() {
@@ -55,7 +55,7 @@ sudo apt-get update
 sudo apt-get install -y cloudflared
 cloudflared --version
 
-step "Logging in to Cloudflare (interactive - open the printed URL in any browser and authorize scaledbrain.com)"
+step "Logging in to Cloudflare (interactive - open the printed URL in any browser and authorize simpleleanagile.com)"
 if [ ! -f "$CONFIG_DIR/cert.pem" ]; then
     cloudflared tunnel login
 else
@@ -92,7 +92,7 @@ sudo systemctl status cloudflared --no-pager
 step "Done - tunnel is up but NOT yet receiving real traffic"
 echo "Verify locally first: curl -I http://127.0.0.1:8080"
 echo ""
-echo "When you're ready to cut career.scaledbrain.com over to THIS VM"
+echo "When you're ready to cut career.simpleleanagile.com over to THIS VM"
 echo "(after the data migration is complete and verified), run:"
 echo ""
 echo "    cloudflared tunnel route dns $TUNNEL_NAME $HOSTNAME"

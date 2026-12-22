@@ -252,6 +252,46 @@ type RoutedLine = Pick<
   | "waypoints"
 >;
 
+function shapeAnchorNormal(shape: DiagramShape, anchorX: number, anchorY: number): LinePoint {
+  const localPoint: LinePoint = {
+    x: shape.width / 2 + anchorX * shape.width / 2,
+    y: shape.height / 2 + anchorY * shape.height / 2,
+  };
+  let normal: LinePoint;
+
+  if (shape.kind === "circle" || shape.kind === "ellipse") {
+    normal = {
+      x: anchorX / Math.max(shape.width / 2, 0.001),
+      y: anchorY / Math.max(shape.height / 2, 0.001),
+    };
+  } else {
+    const outline = shapeOutline(shape);
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    normal = { x: anchorX, y: anchorY };
+    for (let index = 0; index < outline.length; index++) {
+      const start = outline[index]!;
+      const end = outline[(index + 1) % outline.length]!;
+      const dx = end[0] - start[0];
+      const dy = end[1] - start[1];
+      const lengthSquared = dx * dx + dy * dy || 1;
+      const offset = Math.max(0, Math.min(1, ((localPoint.x - start[0]) * dx + (localPoint.y - start[1]) * dy) / lengthSquared));
+      const closestX = start[0] + offset * dx;
+      const closestY = start[1] + offset * dy;
+      const distance = (localPoint.x - closestX) ** 2 + (localPoint.y - closestY) ** 2;
+      if (distance >= nearestDistance) continue;
+      nearestDistance = distance;
+      const midpointX = (start[0] + end[0]) / 2 - shape.width / 2;
+      const midpointY = (start[1] + end[1]) / 2 - shape.height / 2;
+      const pointsOutward = dy * midpointX - dx * midpointY >= 0;
+      normal = pointsOutward ? { x: dy, y: -dx } : { x: -dy, y: dx };
+    }
+  }
+
+  const magnitude = Math.hypot(normal.x, normal.y) || 1;
+  const [worldX, worldY] = rotatePoint(normal.x / magnitude, normal.y / magnitude, shape.rotation);
+  return { x: worldX, y: worldY };
+}
+
 function linePort(line: RoutedLine, endpoint: "start" | "end"): LinePort | null {
   const shapeId = endpoint === "start" ? line.start_shape_id : line.end_shape_id;
   const anchorX = endpoint === "start" ? line.start_anchor_x : line.end_anchor_x;
@@ -261,6 +301,102 @@ function linePort(line: RoutedLine, endpoint: "start" | "end"): LinePort | null 
     return { axis: "horizontal", direction: Math.sign(anchorX) || 1 };
   }
   return { axis: "vertical", direction: Math.sign(anchorY) || 1 };
+}
+
+function curveControlPoints(line: RoutedLine, shapes: DiagramShape[] = []): [LinePoint, LinePoint] {
+  if (line.waypoints && line.waypoints.length >= 2) {
+    return [
+      { x: line.waypoints[0]!.x, y: line.waypoints[0]!.y },
+      { x: line.waypoints[1]!.x, y: line.waypoints[1]!.y },
+    ];
+  }
+
+  const dx = line.x2 - line.x1;
+  const dy = line.y2 - line.y1;
+  const length = Math.hypot(dx, dy) || 1;
+  const startShape = shapes.find((shape) => shape.id === line.start_shape_id);
+  const endShape = shapes.find((shape) => shape.id === line.end_shape_id);
+  const startNormal = startShape && line.start_anchor_x != null && line.start_anchor_y != null
+    ? shapeAnchorNormal(startShape, line.start_anchor_x, line.start_anchor_y)
+    : null;
+  const endNormal = endShape && line.end_anchor_x != null && line.end_anchor_y != null
+    ? shapeAnchorNormal(endShape, line.end_anchor_x, line.end_anchor_y)
+    : null;
+  const handleLength = Math.min(80, length * 0.2);
+
+  if (!startNormal && !endNormal) {
+    const bend = Math.min(80, length * 0.2);
+    const control = {
+      x: (line.x1 + line.x2) / 2 - (dy / length) * bend * 2,
+      y: (line.y1 + line.y2) / 2 + (dx / length) * bend * 2,
+    };
+    return [
+      {
+        x: line.x1 + (control.x - line.x1) * (2 / 3),
+        y: line.y1 + (control.y - line.y1) * (2 / 3),
+      },
+      {
+        x: line.x2 + (control.x - line.x2) * (2 / 3),
+        y: line.y2 + (control.y - line.y2) * (2 / 3),
+      },
+    ];
+  }
+
+  let startControl = startNormal
+    ? { x: line.x1 + startNormal.x * handleLength, y: line.y1 + startNormal.y * handleLength }
+    : { x: line.x1 + (dx / length) * handleLength, y: line.y1 + (dy / length) * handleLength };
+  let endControl = endNormal
+    ? { x: line.x2 + endNormal.x * handleLength, y: line.y2 + endNormal.y * handleLength }
+    : { x: line.x2 - (dx / length) * handleLength, y: line.y2 - (dy / length) * handleLength };
+
+  if (startNormal && endNormal && startShape) {
+    const alignment = startNormal.x * endNormal.x + startNormal.y * endNormal.y;
+    const tangent = {
+      x: startNormal.x - endNormal.x * alignment,
+      y: startNormal.y - endNormal.y * alignment,
+    };
+    const tangentLength = Math.hypot(tangent.x, tangent.y);
+    if (tangentLength > 0.001) {
+      const unitTangent = { x: tangent.x / tangentLength, y: tangent.y / tangentLength };
+      const bounds = shapeBounds(startShape);
+      const corners = [
+        { x: bounds.x, y: bounds.y },
+        { x: bounds.x + bounds.width, y: bounds.y },
+        { x: bounds.x + bounds.width, y: bounds.y + bounds.height },
+        { x: bounds.x, y: bounds.y + bounds.height },
+      ];
+      const clearance = Math.max(...corners.map((point) =>
+        (point.x - line.x2) * unitTangent.x + (point.y - line.y2) * unitTangent.y,
+      )) + 24;
+      if (clearance > 0) {
+        endControl = {
+          x: endControl.x + unitTangent.x * clearance,
+          y: endControl.y + unitTangent.y * clearance,
+        };
+      }
+    }
+  }
+
+  if (startNormal && endNormal && endShape
+    && startNormal.x * endNormal.x + startNormal.y * endNormal.y > 0.8) {
+    const bounds = shapeBounds(endShape);
+    const corners = [
+      { x: bounds.x, y: bounds.y },
+      { x: bounds.x + bounds.width, y: bounds.y },
+      { x: bounds.x + bounds.width, y: bounds.y + bounds.height },
+      { x: bounds.x, y: bounds.y + bounds.height },
+    ];
+    const clearance = Math.max(...corners.map((point) =>
+      (point.x - line.x1) * startNormal.x + (point.y - line.y1) * startNormal.y,
+    )) + 24;
+    const extendedHandleLength = Math.max(handleLength, clearance);
+    startControl = {
+      x: line.x1 + startNormal.x * extendedHandleLength,
+      y: line.y1 + startNormal.y * extendedHandleLength,
+    };
+  }
+
+  return [startControl, endControl];
 }
 
 function flatLinePoints(points: number[]): LinePoint[] {
@@ -330,16 +466,19 @@ function orthogonalBends(
 function linePoints(line: RoutedLine, shapes: DiagramShape[] = [], lineObstacles: number[][] = []): number[] {
   if (line.route === "straight") return [line.x1, line.y1, line.x2, line.y2];
   if (line.route === "curve") {
-    const dx = line.x2 - line.x1;
-    const dy = line.y2 - line.y1;
-    const length = Math.hypot(dx, dy) || 1;
-    const bend = Math.min(80, length * 0.2);
-    return [
-      line.x1, line.y1,
-      (line.x1 + line.x2) / 2 - (dy / length) * bend,
-      (line.y1 + line.y2) / 2 + (dx / length) * bend,
-      line.x2, line.y2,
-    ];
+    const [control1, control2] = curveControlPoints(line, shapes);
+    const length = Math.hypot(line.x2 - line.x1, line.y2 - line.y1);
+    const segmentCount = Math.max(24, Math.min(128, Math.ceil(length / 16)));
+    return Array.from({ length: segmentCount + 1 }, (_, index) => {
+      const t = index / segmentCount;
+      const inverse = 1 - t;
+      const inverseSquared = inverse * inverse;
+      const tSquared = t * t;
+      return {
+        x: inverseSquared * inverse * line.x1 + 3 * inverseSquared * t * control1.x + 3 * inverse * tSquared * control2.x + tSquared * t * line.x2,
+        y: inverseSquared * inverse * line.y1 + 3 * inverseSquared * t * control1.y + 3 * inverse * tSquared * control2.y + tSquared * t * line.y2,
+      };
+    }).flatMap(({ x, y }) => [x, y]);
   }
 
   const start = { x: line.x1, y: line.y1 };
@@ -1019,6 +1158,11 @@ export function DiagramCanvas({
     pointerStart: LinePoint;
     originalDocument: DiagramDocument;
   } | null>(null);
+  const curveControlDragRef = useRef<{
+    lineId: string;
+    controlPoints: DiagramPoint[];
+    originalDocument: DiagramDocument;
+  } | null>(null);
   const undoRef = useRef<DiagramDocument[]>([]);
   const redoRef = useRef<DiagramDocument[]>([]);
   const lastIncomingSignatureRef = useRef(incomingSignature);
@@ -1252,6 +1396,7 @@ export function DiagramCanvas({
       return { ...structuredClone(line), id: crypto.randomUUID(), x1: line.x1 + dx, y1: line.y1 + dy, x2: line.x2 + dx, y2: line.y2 + dy,
         start_shape_id: startCopied ? idMap.get(line.start_shape_id!) : null, end_shape_id: endCopied ? idMap.get(line.end_shape_id!) : null,
         ...(!startCopied ? { start_anchor_x: null, start_anchor_y: null } : {}), ...(!endCopied ? { end_anchor_x: null, end_anchor_y: null } : {}),
+        ...(line.waypoints ? { waypoints: line.waypoints.map((point) => ({ x: point.x + dx, y: point.y + dy })) } : {}),
       };
     });
     const pastedConnectors = sources.connectors.map((connector) => ({ ...structuredClone(connector), id: crypto.randomUUID(), source_id: idMap.get(connector.source_id) ?? connector.source_id, target_id: idMap.get(connector.target_id) ?? connector.target_id }));
@@ -1656,12 +1801,13 @@ export function DiagramCanvas({
           )}
           {selectedLine && (
             <div className="flex flex-wrap items-center gap-2 rounded border border-border bg-muted/40 p-2">
-              <label className="flex items-center gap-1 text-xs">Type <select aria-label="Line type" value={selectedLine.route} onChange={(event) => updateLine(selectedLine.id, { route: event.target.value as DiagramLineRoute })} className="h-7 rounded border border-border bg-background px-1"><option value="straight">Straight</option><option value="curve">Curve</option><option value="orthogonal">Right angle</option></select></label>
+              <label className="flex items-center gap-1 text-xs">Type <select aria-label="Line type" value={selectedLine.route} onChange={(event) => updateLine(selectedLine.id, { route: event.target.value as DiagramLineRoute, waypoints: null })} className="h-7 rounded border border-border bg-background px-1"><option value="straight">Straight</option><option value="curve">Curve</option><option value="orthogonal">Right angle</option></select></label>
               <label className="flex items-center gap-1 text-xs">Line <input aria-label="Line color" type="color" value={selectedLine.color} onChange={(event) => updateLine(selectedLine.id, { color: event.target.value })} /></label>
               <label className="flex items-center gap-1 text-xs">Width <input aria-label="Line width" type="number" min={1} max={10} value={selectedLine.stroke_width} onChange={(event) => updateLine(selectedLine.id, { stroke_width: Math.max(1, Math.min(10, Number(event.target.value) || 1)) })} className="h-7 w-14 rounded border border-border bg-background px-1" /></label>
               <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={selectedLine.arrow_start} onChange={(event) => updateLine(selectedLine.id, { arrow_start: event.target.checked })} /> Start arrow</label>
               <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={selectedLine.arrow_end} onChange={(event) => updateLine(selectedLine.id, { arrow_end: event.target.checked })} /> End arrow</label>
               {selectedLine.route === "orthogonal" && <span className="text-xs text-muted-foreground">Drag a segment or bend handle to refine the route.</span>}
+              {selectedLine.route === "curve" && <span className="text-xs text-muted-foreground">Drag a control handle to adjust the curve.</span>}
             </div>
           )}
         </>
@@ -1839,15 +1985,54 @@ export function DiagramCanvas({
                   waypoints: moveRouteBend(points, bendIndex, event.target.x(), event.target.y(), line),
                 });
               };
+              const beginCurveControlDrag = () => {
+                const originalDocument = copyDocument(documentRef.current);
+                const originalLine = originalDocument.lines.find((item) => item.id === line.id);
+                if (!originalLine) return;
+                dragBeforeRef.current = originalDocument;
+                curveControlDragRef.current = {
+                  lineId: line.id,
+                  controlPoints: curveControlPoints(originalLine, originalDocument.shapes),
+                  originalDocument,
+                };
+              };
+              const moveCurveControl = (controlIndex: number, event: { target: Konva.Node }) => {
+                const active = curveControlDragRef.current;
+                if (!active) return;
+                const controlPoints = active.controlPoints.map((point, index) => index === controlIndex
+                  ? {
+                      x: Math.max(0, Math.min(CANVAS_WIDTH, event.target.x())),
+                      y: Math.max(0, Math.min(MAX_CANVAS_HEIGHT, event.target.y())),
+                    }
+                  : point);
+                const next = {
+                  ...active.originalDocument,
+                  lines: active.originalDocument.lines.map((item) => item.id === active.lineId
+                    ? { ...item, waypoints: controlPoints }
+                    : item),
+                };
+                setLive(next, false);
+              };
+              const finishCurveControlDrag = () => {
+                const before = dragBeforeRef.current;
+                if (before && JSON.stringify(before) !== JSON.stringify(documentRef.current)) {
+                  undoRef.current.push(before);
+                  if (undoRef.current.length > 60) undoRef.current.shift();
+                  redoRef.current = [];
+                  onChange?.(documentRef.current);
+                }
+                dragBeforeRef.current = null;
+                curveControlDragRef.current = null;
+              };
               const commonProps = {
-                points, tension: line.route === "curve" ? 0.5 : 0, stroke: line.color,
+                points, tension: 0, stroke: line.color,
                 strokeWidth: line.stroke_width, hitStrokeWidth: 16, listening: !readOnly,
                 draggable: !readOnly && !lineTool, onClick: selectLine, onTap: selectLine,
                 onDragEnd: finishMove,
               };
               const isSelected = selectedLineIds.includes(line.id);
               return <Group key={line.id}>
-                <Line points={points} tension={line.route === "curve" ? 0.5 : 0} stroke="transparent" strokeWidth={24} hitStrokeWidth={24} listening={!readOnly} draggable={!readOnly && !lineTool} onClick={selectLine} onTap={selectLine} onDragEnd={finishMove} />
+                <Line points={points} stroke="transparent" strokeWidth={24} hitStrokeWidth={24} listening={!readOnly} draggable={!readOnly && !lineTool} onClick={selectLine} onTap={selectLine} onDragEnd={finishMove} />
                 {line.arrow_start || line.arrow_end
                   ? <Arrow {...commonProps} fill={line.color} pointerLength={10} pointerWidth={10} pointerAtBeginning={line.arrow_start} pointerAtEnding={line.arrow_end} />
                   : <Line {...commonProps} />}
@@ -1888,6 +2073,28 @@ export function DiagramCanvas({
                     ))}
                   </>;
                 })()}
+                {isSelected && !readOnly && line.route === "curve" && (() => {
+                  const controlPoints = curveControlPoints(line, document.shapes);
+                  return <>
+                    <Line points={[line.x1, line.y1, controlPoints[0].x, controlPoints[0].y]} stroke="#94a3b8" strokeWidth={1} dash={[4, 4]} listening={false} />
+                    <Line points={[line.x2, line.y2, controlPoints[1].x, controlPoints[1].y]} stroke="#94a3b8" strokeWidth={1} dash={[4, 4]} listening={false} />
+                    {controlPoints.map((point, controlIndex) => (
+                      <Circle
+                        key={`curve-control-${controlIndex}`}
+                        x={point.x}
+                        y={point.y}
+                        radius={6}
+                        fill="#ffffff"
+                        stroke={line.color}
+                        strokeWidth={2}
+                        draggable={!lineTool}
+                        onDragStart={beginCurveControlDrag}
+                        onDragMove={(event) => moveCurveControl(controlIndex, event)}
+                        onDragEnd={finishCurveControlDrag}
+                      />
+                    ))}
+                  </>;
+                })()}
                 {isSelected && !readOnly && <>
                   <Circle x={line.x1} y={line.y1} radius={6} fill="#ffffff" stroke={line.color} strokeWidth={2} draggable={!lineTool} onDragMove={previewEndpointSnap} onDragEnd={(event) => handleEndpointMove("start", event)} />
                   <Circle x={line.x2} y={line.y2} radius={6} fill="#ffffff" stroke={line.color} strokeWidth={2} draggable={!lineTool} onDragMove={previewEndpointSnap} onDragEnd={(event) => handleEndpointMove("end", event)} />
@@ -1896,11 +2103,10 @@ export function DiagramCanvas({
             })}
             {linePreview && lineTool && (() => {
               const points = linePoints(linePreview, document.shapes, Array.from(routedLinePaths.values()));
-              const tension = linePreview.route === "curve" ? 0.5 : 0;
               const arrows = lineTool === "start-arrow" || lineTool === "end-arrow" || lineTool === "both-arrows";
               return arrows
-                ? <Arrow points={points} tension={tension} stroke="#475569" fill="#475569" strokeWidth={2} pointerLength={10} pointerWidth={10} pointerAtBeginning={lineTool === "start-arrow" || lineTool === "both-arrows"} pointerAtEnding={lineTool === "end-arrow" || lineTool === "both-arrows"} listening={false} />
-                : <Line points={points} tension={tension} stroke="#475569" strokeWidth={2} listening={false} />;
+                ? <Arrow points={points} stroke="#475569" fill="#475569" strokeWidth={2} pointerLength={10} pointerWidth={10} pointerAtBeginning={lineTool === "start-arrow" || lineTool === "both-arrows"} pointerAtEnding={lineTool === "end-arrow" || lineTool === "both-arrows"} listening={false} />
+                : <Line points={points} stroke="#475569" strokeWidth={2} listening={false} />;
             })()}
             {!readOnly && snapPreview && <Circle x={snapPreview.x} y={snapPreview.y} radius={8} fill="#ffffff" stroke="#2563eb" strokeWidth={3} listening={false} />}
             {!readOnly && marquee && <Rect x={Math.min(marquee.x1, marquee.x2)} y={Math.min(marquee.y1, marquee.y2)} width={Math.abs(marquee.x2 - marquee.x1)} height={Math.abs(marquee.y2 - marquee.y1)} fill="rgba(37,99,235,0.10)" stroke="#2563eb" strokeWidth={1} dash={[5, 4]} listening={false} />}

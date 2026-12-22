@@ -45,7 +45,7 @@ default-handle rule (First/Middle/Last initials, "0" if no middle name)
 assumes one exists to check — this app never collected it before.
 `users.handle` is the reserved, globally-unique (case-insensitive) short
 public identifier used as the first URL path segment
-(scaledbrain.com/{handle}/{role_tag}/{key}) — nullable (not every user
+(simpleleanagile.com/{handle}/{role_tag}/{key}) — nullable (not every user
 will set one immediately; computed lazily by the application layer, not
 backfilled here), with a partial functional unique index on `lower(handle)`
 so `NULL` handles (arbitrarily many) never collide with each other,

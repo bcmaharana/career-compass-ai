@@ -10,14 +10,26 @@
  * hasn't loaded yet) — the link still resolves correctly either way,
  * it just won't look as polished until the real values are available.
  */
+const PUBLIC_APP_BASE_URL = import.meta.env.PROD
+  ? "https://career.simpleleanagile.com"
+  : (import.meta.env.VITE_PUBLIC_APP_BASE_URL?.replace(/\/+$/, "") || window.location.origin);
+
 export function publicShowcasePageUrl(
   handle: string | null | undefined,
   roleTag: string,
   shareKey: string,
 ): string {
-  return `${window.location.origin}/${handle || "me"}/${roleTag}/${shareKey}`;
+  return `${PUBLIC_APP_BASE_URL}/${handle || "me"}/${roleTag}/${shareKey}`;
 }
 
 export function publicArticleUrl(handle: string | null | undefined, shareKey: string): string {
-  return `${window.location.origin}/${handle || "me"}/article/${shareKey}`;
+  return `${PUBLIC_APP_BASE_URL}/${handle || "me"}/article/${shareKey}`;
+}
+
+export function publicCertificateUrl(shareKey: string): string {
+  return `${PUBLIC_APP_BASE_URL}/certificate/${shareKey}`;
+}
+
+export function publicProfileSkillUrl(shareKey: string): string {
+  return `${PUBLIC_APP_BASE_URL}/skill/${shareKey}`;
 }

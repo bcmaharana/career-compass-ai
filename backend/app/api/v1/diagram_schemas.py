@@ -148,7 +148,7 @@ class DiagramPointPayload(BaseModel):
 
 
 class DiagramLinePayload(BaseModel):
-    """A drawn line with optional saved orthogonal waypoints and shape-attached endpoints."""
+    """A drawn line with optional route points and shape-attached endpoints."""
 
     model_config = ConfigDict(extra="forbid")
 

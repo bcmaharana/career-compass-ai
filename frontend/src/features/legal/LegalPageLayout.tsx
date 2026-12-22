@@ -8,7 +8,7 @@ import { Link } from "react-router-dom";
  * Terms of Service and Privacy Policy — a dedicated support address,
  * not a personal one, and defined once here rather than duplicated at
  * every mailto: link so it only needs updating in one place. */
-export const CONTACT_EMAIL = "support@scaledbrain.com";
+export const CONTACT_EMAIL = "support@simpleleanagile.com";
 
 interface LegalPageLayoutProps {
   title: string;

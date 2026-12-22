@@ -27,7 +27,7 @@ from app.domain.platform_admin.repositories import PlatformAdminRepository
 
 
 #: Alphanumeric + hyphen/underscore only, 2-32 chars — it's a URL path
-#: segment (scaledbrain.com/{handle}/{role_tag}/{key}), so anything that
+#: segment (simpleleanagile.com/{handle}/{role_tag}/{key}), so anything that
 #: needs percent-encoding is rejected outright rather than silently
 #: encoded somewhere downstream.
 _HANDLE_RE = re.compile(r"^[A-Za-z0-9_-]{2,32}$")

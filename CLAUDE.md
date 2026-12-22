@@ -183,13 +183,22 @@ scripts at the repo root handle the common flows:
   stack and its named data volumes. They were the production controls
   before the Career Compass AI cutover to Oracle Cloud. As of
   2026-10-05, the live Career Compass AI production app is on the Oracle
-  VM at `career.scaledbrain.com`; do not use `start-prod.ps1` for routine
+  VM at `career.simpleleanagile.com`; do not use `start-prod.ps1` for routine
   production deploys. Keep the old stack only for any explicitly needed
   cold-rollback operation. The scheduled task, restart, confirmation,
   and volume-preservation details below describe that legacy laptop
   stack, not the current production deployment. The Oracle deployment
   procedure is in `docs/runbooks/oracle-migration.md` under "Ongoing
   application deployments".
+
+The production frontend's Core Grid navigation and federated sign-in
+destination are defined by `frontend/src/lib/platform.ts`, which uses
+`https://simpleleanagile.com` for production builds regardless of a
+stale `VITE_PLATFORM_BASE_URL`. Public article, showcase, certificate,
+and skill share links use the canonical
+`https://career.simpleleanagile.com` host in production builds;
+`VITE_PUBLIC_APP_BASE_URL` is only a local-development override.
+
 The `CareerCompassDevStart` and legacy `CareerCompassProdStart`
 scheduled tasks hardcode this repo's absolute path in their Action
 (script path + working directory); if the repo moves, update both via
@@ -4196,11 +4205,13 @@ Known environment gotchas already solved, don't reintroduce:
 - Updated `docs/architecture/frontend-architecture.md` accordingly.
 - The ui-kit source change was pushed to GitHub as `e202c54` and the version
   was bumped to `0.2.18`; the package workflow will publish it when the
-  repository's release automation runs. To build the frontend in production,
-  the required GitHub Packages token must be present in
+  repository's release automation runs. For production builds, the required
+  GitHub Packages token must be present in the live file
   `career-compass-ai/infra/.env` as `GITHUB_PACKAGES_TOKEN` (classic PAT,
-  `read:packages` scope only). Without that token, the Docker frontend build
-  cannot install `@bcmaharana/ui-kit` from GitHub Packages and the Oracle VM
-  redeploy cannot complete. The production deployment remains blocked on that
-  secret until it is supplied and the frontend dependency is re-resolved against
-  the published package.
+  `read:packages` scope only). The committed template
+  `career-compass-ai/infra/.env.example` is intentionally not the live secret
+  file; it is a template only. Without the real token loaded into the shell
+  used for the Oracle deploy, the Docker frontend build cannot install
+  `@bcmaharana/ui-kit` from GitHub Packages and the Oracle VM redeploy cannot
+  complete. The production deployment was successfully rebuilt and verified on
+  the Oracle VM after sourcing the live `.env` file before running the deploy.

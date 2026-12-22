@@ -130,7 +130,7 @@ async def test_enterprise_deletion_resolves_via_platform_org_id() -> None:
 
     await service.execute(
         platform_account_id=str(uuid.uuid4()),
-        email="admin@scaledbrain.com",
+        email="admin@simpleleanagile.com",
         org_id=str(platform_org_id),
     )
 

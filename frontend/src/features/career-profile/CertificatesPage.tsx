@@ -20,6 +20,7 @@ import { MoveButtons } from "@/components/ui/move-buttons";
 import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
 import { formatDisplayDate } from "@/lib/date-format";
 import { getErrorMessage } from "@/lib/errors";
+import { publicCertificateUrl } from "@/lib/public-sharing-url";
 import { BadgeCheck, Copy, ExternalLink, FileBadge, Pencil, Plus, Share2, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import type { ReactNode } from "react";
@@ -142,7 +143,7 @@ export function CertificatesPage() {
   }
 
   async function copyShareLink(shareKey: string) {
-    const url = `${window.location.origin}/certificate/${shareKey}`;
+    const url = publicCertificateUrl(shareKey);
     setActionError(null);
     try {
       await copy(url);

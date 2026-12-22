@@ -168,13 +168,13 @@ class Settings(BaseSettings):
     # --- Email (password reset) ---
     # Resend's default onboarding@resend.dev sender works for any
     # recipient with zero domain-verification setup — switching to a
-    # verified custom domain (e.g. noreply@scaledbrain.com) later is a
+    # verified custom domain (e.g. noreply@simpleleanagile.com) later is a
     # config change only, not a code change.
     resend_api_key: str = Field(default="")
     resend_from_email: str = Field(default="onboarding@resend.dev")
     # Distinct sender identity for the post-signup welcome email only
     # (see verify_signup.py) — same Resend domain verification as
-    # resend_from_email covers any address @scaledbrain.com, so this is
+    # resend_from_email covers any address @simpleleanagile.com, so this is
     # a config-only addition, no separate Resend/DNS setup needed.
     resend_welcome_from_email: str = Field(default="onboarding@resend.dev")
     # Used to build links embedded in emails (e.g. the password-reset
@@ -194,7 +194,7 @@ class Settings(BaseSettings):
     # phone login.
     platform_identity_public_key_pem: str = Field(default="")
     # Base URL of the Platform Identity service itself (e.g.
-    # "https://scaledbrain.com" in prod, "http://host.docker.internal:8001"
+    # "https://simpleleanagile.com" in prod, "http://host.docker.internal:8001"
     # in dev) — used by PlatformHandoffService to make one extra call
     # back (GET /api/v1/auth/me/profile, using the very platform token
     # already being verified) to sync the full profile field set into
