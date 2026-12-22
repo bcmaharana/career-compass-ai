@@ -44,6 +44,54 @@ def test_diagram_accepts_shapes_and_attached_arrow() -> None:
     assert diagram.connectors[0].arrow is True
 
 
+def test_diagram_line_routes_default_and_validate() -> None:
+    line = {"id": str(uuid4()), "x1": 10, "y1": 20, "x2": 100, "y2": 120}
+    for route in ("straight", "curve", "orthogonal"):
+        diagram = DiagramDataPayload.model_validate({"lines": [{**line, "route": route}]})
+        assert diagram.lines[0].route == route
+
+    legacy_diagram = DiagramDataPayload.model_validate({"lines": [line]})
+    assert legacy_diagram.lines[0].route == "orthogonal"
+
+    with pytest.raises(ValidationError):
+        DiagramDataPayload.model_validate({"lines": [{**line, "route": "diagonal"}]})
+
+
+def test_diagram_line_accepts_bounded_manual_waypoints() -> None:
+    line = DiagramDataPayload.model_validate(
+        {
+            "lines": [
+                {
+                    "id": str(uuid4()),
+                    "x1": 10,
+                    "y1": 20,
+                    "x2": 100,
+                    "y2": 120,
+                    "waypoints": [{"x": 40, "y": 20}, {"x": 40, "y": 100}],
+                }
+            ]
+        }
+    )
+
+    assert [(point.x, point.y) for point in line.lines[0].waypoints or []] == [(40, 20), (40, 100)]
+
+    with pytest.raises(ValidationError):
+        DiagramDataPayload.model_validate(
+            {
+                "lines": [
+                    {
+                        "id": str(uuid4()),
+                        "x1": 10,
+                        "y1": 20,
+                        "x2": 100,
+                        "y2": 120,
+                        "waypoints": [{"x": 1601, "y": 20}],
+                    }
+                ]
+            }
+        )
+
+
 def test_diagram_accepts_thin_decorative_shapes() -> None:
     diagram = DiagramDataPayload.model_validate(
         {

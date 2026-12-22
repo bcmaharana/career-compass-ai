@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Arrow, Circle, Ellipse, Group, Layer, Line, Rect, Shape, Stage, Text, Transformer } from "react-konva";
 import { createPortal } from "react-dom";
 import type Konva from "konva";
@@ -17,15 +17,16 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { linkifyPlainUrls } from "@/lib/linkify-plain-urls";
 import { DIAGRAM_ICON_NAMES } from "./diagram-types";
-import type { DiagramConnector, DiagramDocument, DiagramDocumentInput, DiagramIconName, DiagramLine, DiagramShape, DiagramShapeKind } from "./diagram-types";
+import type { DiagramConnector, DiagramDocument, DiagramDocumentInput, DiagramIconName, DiagramLine, DiagramLineRoute, DiagramPoint, DiagramShape, DiagramShapeKind } from "./diagram-types";
 
 const CANVAS_WIDTH = 1600;
 const MAX_CANVAS_HEIGHT = 10000;
-type LineTool = "line" | "start-arrow" | "end-arrow" | "both-arrows";
+const MAX_SHAPE_TEXT_HTML_LENGTH = 4000;
+type LineTool = DiagramLineRoute | "start-arrow" | "end-arrow" | "both-arrows";
 type InfographicTemplate = "process" | "timeline" | "comparison" | "stats";
 type SelectedItem = { kind: "shape" | "connector" | "line"; id: string } | null;
 type EndpointSnap = { x: number; y: number; shapeId: string; anchorX: number; anchorY: number; distance: number };
-type LinePreview = Pick<DiagramLine, "x1" | "y1" | "x2" | "y2" | "start_shape_id" | "start_anchor_x" | "start_anchor_y" | "end_shape_id" | "end_anchor_x" | "end_anchor_y">;
+type LinePreview = Pick<DiagramLine, "route" | "x1" | "y1" | "x2" | "y2" | "start_shape_id" | "start_anchor_x" | "start_anchor_y" | "end_shape_id" | "end_anchor_x" | "end_anchor_y">;
 
 const ICON_COMPONENTS: Record<DiagramIconName, LucideIcon> = {
   activity: Activity, award: Award, "badge-check": BadgeCheck, "bar-chart-3": BarChart3,
@@ -109,15 +110,6 @@ function scaleShapeHtmlFontSizes(html: string, scale: number): string {
   return parsed.body.innerHTML;
 }
 
-function orderLineEndpoints<T extends LinePreview>(line: T): T {
-  return line.x1 <= line.x2 ? line : {
-    ...line,
-    x1: line.x2, y1: line.y2, x2: line.x1, y2: line.y1,
-    start_shape_id: line.end_shape_id, start_anchor_x: line.end_anchor_x, start_anchor_y: line.end_anchor_y,
-    end_shape_id: line.start_shape_id, end_anchor_x: line.start_anchor_x, end_anchor_y: line.start_anchor_y,
-  };
-}
-
 function shapeOutline(shape: DiagramShape): [number, number][] {
   if (shape.kind === "rectangle" || shape.kind === "icon" || shape.kind === "image") return [[0, 0], [shape.width, 0], [shape.width, shape.height], [0, shape.height]];
   if (shape.kind === "ellipse" || shape.kind === "circle") {
@@ -140,30 +132,58 @@ function shapeLocalToWorld(shape: DiagramShape, point: [number, number]): [numbe
   return [shape.x + shape.width / 2 + rx, shape.y + shape.height / 2 + ry];
 }
 
+function shapeBounds(shape: DiagramShape) {
+  const points = shapeOutline(shape).map((point) => shapeLocalToWorld(shape, point));
+  const xs = points.map(([x]) => x);
+  const ys = points.map(([, y]) => y);
+  return {
+    x: Math.min(...xs),
+    y: Math.min(...ys),
+    width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys),
+  };
+}
+
 function pointOnShapeAnchor(shape: DiagramShape, anchorX: number, anchorY: number): [number, number] {
-  const approximate = shapeLocalToWorld(shape, [shape.width / 2 + anchorX * shape.width / 2, shape.height / 2 + anchorY * shape.height / 2]);
-  const snapped = closestShapeAnchor(shape, approximate[0], approximate[1]);
-  return [snapped.x, snapped.y];
+  return shapeLocalToWorld(shape, [
+    shape.width / 2 + anchorX * shape.width / 2,
+    shape.height / 2 + anchorY * shape.height / 2,
+  ]);
+}
+
+function shapeSnapPoints(shape: DiagramShape): [number, number][] {
+  if (shape.kind === "circle" || shape.kind === "ellipse") {
+    return [
+      [shape.width / 2, 0],
+      [shape.width, shape.height / 2],
+      [shape.width / 2, shape.height],
+      [0, shape.height / 2],
+    ];
+  }
+  const outline = shapeOutline(shape);
+  return outline.map((point, index) => {
+    const next = outline[(index + 1) % outline.length]!;
+    return [(point[0] + next[0]) / 2, (point[1] + next[1]) / 2];
+  });
 }
 
 function closestShapeAnchor(shape: DiagramShape, x: number, y: number): EndpointSnap {
-  const outline = shapeOutline(shape).map((point) => shapeLocalToWorld(shape, point));
-  let closest: [number, number] = outline[0]!;
-  let distanceSquared = Number.POSITIVE_INFINITY;
-  for (let index = 0; index < outline.length; index++) {
-    const a = outline[index]!;
-    const b = outline[(index + 1) % outline.length]!;
-    const dx = b[0] - a[0]; const dy = b[1] - a[1];
-    const lengthSquared = dx * dx + dy * dy;
-    const t = lengthSquared ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / lengthSquared)) : 0;
-    const point: [number, number] = [a[0] + t * dx, a[1] + t * dy];
-    const candidateDistance = (x - point[0]) ** 2 + (y - point[1]) ** 2;
-    if (candidateDistance < distanceSquared) { closest = point; distanceSquared = candidateDistance; }
+  let nearest: EndpointSnap | null = null;
+  for (const point of shapeSnapPoints(shape)) {
+    const [worldX, worldY] = shapeLocalToWorld(shape, point);
+    const distance = Math.hypot(x - worldX, y - worldY);
+    if (!nearest || distance < nearest.distance) {
+      nearest = {
+        x: worldX,
+        y: worldY,
+        shapeId: shape.id,
+        anchorX: Math.max(-1, Math.min(1, (point[0] - shape.width / 2) / (shape.width / 2))),
+        anchorY: Math.max(-1, Math.min(1, (point[1] - shape.height / 2) / (shape.height / 2))),
+        distance,
+      };
+    }
   }
-  const [localX, localY] = rotatePoint(closest[0] - shape.x - shape.width / 2, closest[1] - shape.y - shape.height / 2, -shape.rotation);
-  const anchorX = Math.max(-1, Math.min(1, localX / (shape.width / 2)));
-  const anchorY = Math.max(-1, Math.min(1, localY / (shape.height / 2)));
-  return { x: closest[0], y: closest[1], shapeId: shape.id, anchorX, anchorY, distance: Math.sqrt(distanceSquared) };
+  return nearest!;
 }
 
 function syncAttachedLines(lines: DiagramLine[], shape: DiagramShape): DiagramLine[] {
@@ -195,25 +215,417 @@ function normalizeDocument(document: DiagramDocumentInput): DiagramDocument {
       text_vertical_align: shape.text_vertical_align ?? "middle",
     })),
     connectors: structuredClone(document.connectors ?? []),
-    lines: structuredClone(document.lines ?? []),
+    lines: structuredClone(document.lines ?? []).map((line) => ({
+      ...line,
+      route: line.route ?? "orthogonal",
+    })),
   };
 }
 
-function canvasHeight(document: DiagramDocument): number {
+function canvasHeight(document: DiagramDocument, routedLines = routeLinePaths(document.lines, document.shapes)): number {
   const shapeBottom = Math.max(0, ...document.shapes.map((shape) => shape.y + shape.height));
-  const lineBottom = Math.max(0, ...document.lines.map((line) => Math.max(line.y1, line.y2)));
+  const lineBottom = Math.max(
+    0,
+    ...Array.from(routedLines.values(), (points) => {
+      return Math.max(...points.filter((_, index) => index % 2 === 1));
+    }),
+  );
   const bottom = Math.max(shapeBottom, lineBottom);
   return bottom === 0 ? 0 : Math.min(MAX_CANVAS_HEIGHT, Math.ceil(bottom + 20));
 }
 
-function linePoints(line: Pick<DiagramLine, "x1" | "y1" | "x2" | "y2">): number[] {
-  if (Math.abs(line.y2 - line.y1) < 1) return [line.x1, line.y1, line.x2, line.y2];
-  const elbowX = (line.x1 + line.x2) / 2;
-  return [line.x1, line.y1, elbowX, line.y1, elbowX, line.y2, line.x2, line.y2];
+type LinePoint = { x: number; y: number };
+type LinePort = { axis: "horizontal" | "vertical"; direction: number };
+type RoutedLine = Pick<
+  DiagramLine,
+  | "route"
+  | "x1"
+  | "y1"
+  | "x2"
+  | "y2"
+  | "start_shape_id"
+  | "start_anchor_x"
+  | "start_anchor_y"
+  | "end_shape_id"
+  | "end_anchor_x"
+  | "end_anchor_y"
+  | "waypoints"
+>;
+
+function linePort(line: RoutedLine, endpoint: "start" | "end"): LinePort | null {
+  const shapeId = endpoint === "start" ? line.start_shape_id : line.end_shape_id;
+  const anchorX = endpoint === "start" ? line.start_anchor_x : line.end_anchor_x;
+  const anchorY = endpoint === "start" ? line.start_anchor_y : line.end_anchor_y;
+  if (!shapeId || anchorX == null || anchorY == null) return null;
+  if (Math.abs(anchorX) >= Math.abs(anchorY)) {
+    return { axis: "horizontal", direction: Math.sign(anchorX) || 1 };
+  }
+  return { axis: "vertical", direction: Math.sign(anchorY) || 1 };
+}
+
+function flatLinePoints(points: number[]): LinePoint[] {
+  const result: LinePoint[] = [];
+  for (let index = 0; index + 1 < points.length; index += 2) {
+    result.push({ x: points[index]!, y: points[index + 1]! });
+  }
+  return result;
+}
+
+function orthogonalizePath(points: LinePoint[], startPort: LinePort | null, endPort: LinePort | null): LinePoint[] {
+  const result: LinePoint[] = [];
+  const append = (point: LinePoint) => {
+    const previous = result.at(-1);
+    if (!previous || Math.abs(previous.x - point.x) > 0.001 || Math.abs(previous.y - point.y) > 0.001) result.push(point);
+  };
+  append(points[0]!);
+  for (let index = 1; index < points.length; index++) {
+    const previous = result.at(-1)!;
+    const point = points[index]!;
+    if (Math.abs(previous.x - point.x) > 0.001 && Math.abs(previous.y - point.y) > 0.001) {
+      const axis = index === 2 ? startPort?.axis : index === points.length - 2 ? endPort?.axis : "horizontal";
+      append(axis === "vertical" ? { x: previous.x, y: point.y } : { x: point.x, y: previous.y });
+    }
+    append(point);
+  }
+  return result;
+}
+
+function orthogonalBends(
+  start: LinePoint,
+  end: LinePoint,
+  startPort: LinePort | null,
+  endPort: LinePort | null,
+): LinePoint[] {
+  if (startPort && endPort) {
+    if (startPort.axis === "horizontal" && endPort.axis === "horizontal") {
+      if (Math.abs(start.y - end.y) < 1) return [];
+      return [{ x: start.x, y: end.y }];
+    }
+    if (startPort.axis === "vertical" && endPort.axis === "vertical") {
+      if (Math.abs(start.x - end.x) < 1) return [];
+      return [{ x: end.x, y: start.y }];
+    }
+    return startPort.axis === "horizontal"
+      ? [{ x: end.x, y: start.y }]
+      : [{ x: start.x, y: end.y }];
+  }
+
+  if (startPort?.axis === "horizontal") {
+    return Math.abs(start.y - end.y) < 1 ? [] : [{ x: end.x, y: start.y }];
+  }
+  if (startPort?.axis === "vertical") {
+    return Math.abs(start.x - end.x) < 1 ? [] : [{ x: start.x, y: end.y }];
+  }
+  if (endPort?.axis === "horizontal") {
+    return Math.abs(start.y - end.y) < 1 ? [] : [{ x: end.x, y: start.y }];
+  }
+  if (endPort?.axis === "vertical") {
+    return Math.abs(start.x - end.x) < 1 ? [] : [{ x: start.x, y: end.y }];
+  }
+  if (Math.abs(end.y - start.y) < 1 || Math.abs(end.x - start.x) < 1) return [];
+  const elbowX = (start.x + end.x) / 2;
+  return [{ x: elbowX, y: start.y }, { x: elbowX, y: end.y }];
+}
+
+function linePoints(line: RoutedLine, shapes: DiagramShape[] = [], lineObstacles: number[][] = []): number[] {
+  if (line.route === "straight") return [line.x1, line.y1, line.x2, line.y2];
+  if (line.route === "curve") {
+    const dx = line.x2 - line.x1;
+    const dy = line.y2 - line.y1;
+    const length = Math.hypot(dx, dy) || 1;
+    const bend = Math.min(80, length * 0.2);
+    return [
+      line.x1, line.y1,
+      (line.x1 + line.x2) / 2 - (dy / length) * bend,
+      (line.y1 + line.y2) / 2 + (dx / length) * bend,
+      line.x2, line.y2,
+    ];
+  }
+
+  const start = { x: line.x1, y: line.y1 };
+  const end = { x: line.x2, y: line.y2 };
+  const startPort = linePort(line, "start");
+  const endPort = linePort(line, "end");
+  const stubLength = 24;
+  const startStub = startPort
+    ? {
+        x: start.x + (startPort.axis === "horizontal" ? startPort.direction * stubLength : 0),
+        y: start.y + (startPort.axis === "vertical" ? startPort.direction * stubLength : 0),
+      }
+    : start;
+  const endStub = endPort
+    ? {
+        x: end.x + (endPort.axis === "horizontal" ? endPort.direction * stubLength : 0),
+        y: end.y + (endPort.axis === "vertical" ? endPort.direction * stubLength : 0),
+      }
+    : end;
+  if (line.waypoints) {
+    const manualPath = orthogonalizePath([start, startStub, ...line.waypoints, endStub, end], startPort, endPort);
+    return manualPath.flatMap(({ x, y }) => [x, y]);
+  }
+  const fallbackPoints = [startStub, ...orthogonalBends(startStub, endStub, startPort, endPort), endStub];
+  const routedStubs = routeAroundShapes(fallbackPoints, shapes, lineObstacles);
+  return [start, ...routedStubs, end].flatMap(({ x, y }) => [x, y]);
+}
+
+function segmentsCross(a: LinePoint, b: LinePoint, c: LinePoint, d: LinePoint): boolean {
+  const cross = (p: LinePoint, q: LinePoint, r: LinePoint) =>
+    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const onSegment = (point: LinePoint, start: LinePoint, end: LinePoint) =>
+    Math.abs(cross(start, end, point)) < 0.001
+    && point.x >= Math.min(start.x, end.x) - 0.001
+    && point.x <= Math.max(start.x, end.x) + 0.001
+    && point.y >= Math.min(start.y, end.y) - 0.001
+    && point.y <= Math.max(start.y, end.y) + 0.001;
+  const abC = cross(a, b, c);
+  const abD = cross(a, b, d);
+  const cdA = cross(c, d, a);
+  const cdB = cross(c, d, b);
+  if (Math.abs(abC) < 0.001 && Math.abs(abD) < 0.001 && Math.abs(cdA) < 0.001 && Math.abs(cdB) < 0.001) {
+    const overlapX = Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x)) - Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x));
+    const overlapY = Math.min(Math.max(a.y, b.y), Math.max(c.y, d.y)) - Math.max(Math.min(a.y, b.y), Math.min(c.y, d.y));
+    return Math.max(overlapX, overlapY) > 0.001;
+  }
+  return (((abC > 0 && abD < 0) || (abC < 0 && abD > 0))
+    && ((cdA > 0 && cdB < 0) || (cdA < 0 && cdB > 0)))
+    || onSegment(a, c, d) || onSegment(b, c, d)
+    || onSegment(c, a, b) || onSegment(d, a, b);
+}
+
+function routeAroundShapes(
+  points: LinePoint[],
+  shapes: DiagramShape[],
+  lineObstacles: number[][],
+): LinePoint[] {
+  if (!shapes.length || points.length < 2) return points;
+  const start = points[0]!;
+  const end = points.at(-1)!;
+  const obstacles = shapes
+    .map((shape) => {
+      const bounds = shapeBounds(shape);
+      return {
+        x: bounds.x - 12,
+        y: bounds.y - 12,
+        width: bounds.width + 24,
+        height: bounds.height + 24,
+      };
+    });
+
+  const xs = new Set<number>([0, CANVAS_WIDTH, start.x, end.x]);
+  const ys = new Set<number>([0, MAX_CANVAS_HEIGHT, start.y, end.y]);
+  for (const bounds of obstacles) {
+    xs.add(bounds.x);
+    xs.add(bounds.x + bounds.width);
+    ys.add(bounds.y);
+    ys.add(bounds.y + bounds.height);
+  }
+  const xValues = [...xs].sort((a, b) => a - b);
+  const yValues = [...ys].sort((a, b) => a - b);
+  const key = (x: number, y: number) => `${xValues.indexOf(x)},${yValues.indexOf(y)}`;
+  const isEndpoint = (point: LinePoint) =>
+    (Math.abs(point.x - start.x) < 0.001 && Math.abs(point.y - start.y) < 0.001)
+    || (Math.abs(point.x - end.x) < 0.001 && Math.abs(point.y - end.y) < 0.001);
+  const pointBlocked = (point: LinePoint) => !isEndpoint(point) && obstacles.some((bounds) =>
+    point.x > bounds.x && point.x < bounds.x + bounds.width
+    && point.y > bounds.y && point.y < bounds.y + bounds.height,
+  );
+  const segmentBlocked = (a: LinePoint, b: LinePoint) => {
+    if (isEndpoint(a) && isEndpoint(b)) return false;
+    return obstacles.some((bounds) => {
+      if (Math.abs(a.y - b.y) < 0.001) {
+        if (a.y <= bounds.y || a.y >= bounds.y + bounds.height) return false;
+        return Math.max(Math.min(a.x, b.x), bounds.x) < Math.min(Math.max(a.x, b.x), bounds.x + bounds.width);
+      }
+      if (Math.abs(a.x - b.x) < 0.001) {
+        if (a.x <= bounds.x || a.x >= bounds.x + bounds.width) return false;
+        return Math.max(Math.min(a.y, b.y), bounds.y) < Math.min(Math.max(a.y, b.y), bounds.y + bounds.height);
+      }
+      return false;
+    });
+  };
+  const crossingCount = (a: LinePoint, b: LinePoint) => lineObstacles.reduce((count, path) => {
+    let crossings = 0;
+    for (let index = 0; index + 3 < path.length; index += 2) {
+      if (segmentsCross(a, b, { x: path[index]!, y: path[index + 1]! }, { x: path[index + 2]!, y: path[index + 3]! })) {
+        crossings++;
+      }
+    }
+    return count + crossings;
+  }, 0);
+
+  const nodes = new Map<string, LinePoint>();
+  for (const x of xValues) for (const y of yValues) {
+    const point = { x, y };
+    if (!pointBlocked(point)) nodes.set(key(x, y), point);
+  }
+  const startKey = key(start.x, start.y);
+  const endKey = key(end.x, end.y);
+  if (!nodes.has(startKey)) nodes.set(startKey, start);
+  if (!nodes.has(endKey)) nodes.set(endKey, end);
+
+  type Direction = "horizontal" | "vertical" | "none";
+  type SearchState = { nodeKey: string; direction: Direction };
+  const stateKey = (nodeKey: string, direction: Direction) => `${nodeKey}|${direction}`;
+  const states = new Map<string, SearchState>();
+  const startStateKey = stateKey(startKey, "none");
+  states.set(startStateKey, { nodeKey: startKey, direction: "none" });
+  const open = new Map<string, number>([[startStateKey, 0]]);
+  const closed = new Set<string>();
+  const previous = new Map<string, string>();
+  let found: string | null = null;
+
+  while (open.size) {
+    const currentStateKey = [...open.entries()].sort((a, b) => {
+      const pointA = nodes.get(states.get(a[0])!.nodeKey)!;
+      const pointB = nodes.get(states.get(b[0])!.nodeKey)!;
+      const estimateA = a[1] + Math.abs(pointA.x - end.x) + Math.abs(pointA.y - end.y);
+      const estimateB = b[1] + Math.abs(pointB.x - end.x) + Math.abs(pointB.y - end.y);
+      return estimateA - estimateB;
+    })[0]![0];
+    const currentState = states.get(currentStateKey)!;
+    if (currentState.nodeKey === endKey) { found = currentStateKey; break; }
+    const currentCost = open.get(currentStateKey)!;
+    open.delete(currentStateKey);
+    if (closed.has(currentStateKey)) continue;
+    closed.add(currentStateKey);
+    const current = nodes.get(currentState.nodeKey)!;
+    const xIndex = xValues.indexOf(current.x);
+    const yIndex = yValues.indexOf(current.y);
+    const neighbors: LinePoint[] = [];
+    if (xIndex > 0) neighbors.push({ x: xValues[xIndex - 1]!, y: current.y });
+    if (xIndex + 1 < xValues.length) neighbors.push({ x: xValues[xIndex + 1]!, y: current.y });
+    if (yIndex > 0) neighbors.push({ x: current.x, y: yValues[yIndex - 1]! });
+    if (yIndex + 1 < yValues.length) neighbors.push({ x: current.x, y: yValues[yIndex + 1]! });
+
+    for (const neighbor of neighbors) {
+      const neighborKey = key(neighbor.x, neighbor.y);
+      if (!nodes.has(neighborKey)) continue;
+      if (segmentBlocked(current, neighbor)) continue;
+      const direction: Direction = Math.abs(current.y - neighbor.y) < 0.001 ? "horizontal" : "vertical";
+      const nextStateKey = stateKey(neighborKey, direction);
+      if (closed.has(nextStateKey)) continue;
+      const nextCost = currentCost
+        + Math.abs(neighbor.x - current.x) + Math.abs(neighbor.y - current.y)
+        + (currentState.direction !== "none" && currentState.direction !== direction ? 120 : 0)
+        + crossingCount(current, neighbor) * 10000;
+      if (nextCost < (open.get(nextStateKey) ?? Number.POSITIVE_INFINITY)) {
+        states.set(nextStateKey, { nodeKey: neighborKey, direction });
+        open.set(nextStateKey, nextCost);
+        previous.set(nextStateKey, currentStateKey);
+      }
+    }
+  }
+
+  if (!found) return points;
+  const route: LinePoint[] = [];
+  for (let current: string | null = found; current; current = previous.get(current) ?? null) {
+    route.unshift(nodes.get(states.get(current)!.nodeKey)!);
+  }
+
+  const simplified: LinePoint[] = [];
+  for (const point of route) {
+    if (!simplified.length) {
+      simplified.push(point);
+      continue;
+    }
+    const previousPoint = simplified.at(-1)!;
+    if (Math.abs(previousPoint.x - point.x) < 0.001 && Math.abs(previousPoint.y - point.y) < 0.001) continue;
+    if (simplified.length >= 2) {
+      const before = simplified.at(-2)!;
+      const sameHorizontal = Math.abs(before.y - previousPoint.y) < 0.001 && Math.abs(previousPoint.y - point.y) < 0.001;
+      const sameVertical = Math.abs(before.x - previousPoint.x) < 0.001 && Math.abs(previousPoint.x - point.x) < 0.001;
+      if (sameHorizontal || sameVertical) simplified.pop();
+    }
+    simplified.push(point);
+  }
+  return simplified;
+}
+
+function routeLinePaths(lines: DiagramLine[], shapes: DiagramShape[]): Map<string, number[]> {
+  const paths = new Map<string, number[]>();
+  const obstacles: number[][] = [];
+  for (const line of lines) {
+    const points = linePoints(line, shapes, obstacles);
+    paths.set(line.id, points);
+    obstacles.push(points);
+  }
+  return paths;
+}
+
+function moveRouteSegment(points: number[], segmentIndex: number, dx: number, dy: number): DiagramPoint[] | null {
+  const route = flatLinePoints(points);
+  if (segmentIndex < 1 || segmentIndex > route.length - 3) return null;
+  const start = route[segmentIndex]!;
+  const end = route[segmentIndex + 1]!;
+  const startIsStub = segmentIndex === 1;
+  const endIsStub = segmentIndex + 1 === route.length - 2;
+  if (Math.abs(start.y - end.y) < 0.001) {
+    const offset = Math.max(-Math.min(start.y, end.y), Math.min(MAX_CANVAS_HEIGHT - Math.max(start.y, end.y), dy));
+    const nextY = start.y + offset;
+    if (startIsStub) route.splice(segmentIndex + 1, 0, { x: start.x, y: nextY });
+    else start.y = nextY;
+    if (endIsStub) route.splice(route.length - 2, 0, { x: end.x, y: nextY });
+    else end.y = nextY;
+  } else {
+    const offset = Math.max(-Math.min(start.x, end.x), Math.min(CANVAS_WIDTH - Math.max(start.x, end.x), dx));
+    const nextX = start.x + offset;
+    if (startIsStub) route.splice(segmentIndex + 1, 0, { x: nextX, y: start.y });
+    else start.x = nextX;
+    if (endIsStub) route.splice(route.length - 2, 0, { x: nextX, y: end.y });
+    else end.x = nextX;
+  }
+  return route.slice(2, -2);
+}
+
+function moveRouteBend(points: number[], bendIndex: number, x: number, y: number, line: DiagramLine): DiagramPoint[] {
+  const route = flatLinePoints(points);
+  const routeIndex = bendIndex + 2;
+  if (!route[routeIndex]) return line.waypoints ?? [];
+  route[routeIndex] = {
+    x: Math.max(0, Math.min(CANVAS_WIDTH, x)),
+    y: Math.max(0, Math.min(MAX_CANVAS_HEIGHT, y)),
+  };
+  return orthogonalizePath(route, linePort(line, "start"), linePort(line, "end"))
+    .slice(2, -2);
 }
 
 function rectsIntersect(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }): boolean {
   return a.x <= b.x + b.width && a.x + a.width >= b.x && a.y <= b.y + b.height && a.y + a.height >= b.y;
+}
+
+function findOpenPosition(
+  shapes: DiagramShape[],
+  width: number,
+  height: number,
+): { x: number; y: number } | null {
+  const padding = 36;
+  const gap = 24;
+  const maxX = Math.max(0, CANVAS_WIDTH - width);
+  const maxY = Math.max(0, MAX_CANVAS_HEIGHT - height);
+  const occupiedBounds = shapes.map(shapeBounds);
+  const positions = (start: number, max: number, step: number) => {
+    const values = [Math.min(start, max)];
+    for (let value = start + step; value <= max; value += step) values.push(value);
+    if (values.at(-1)! < max) values.push(max);
+    return values;
+  };
+  const xPositions = positions(padding, maxX, width + gap);
+  const yPositions = positions(padding, maxY, height + gap);
+
+  for (const y of yPositions) {
+    for (const x of xPositions) {
+      const candidate = {
+        x: x - gap / 2,
+        y: y - gap / 2,
+        width: width + gap,
+        height: height + gap,
+      };
+      if (occupiedBounds.every((bounds) => !rectsIntersect(candidate, bounds))) {
+        return { x, y };
+      }
+    }
+  }
+  return null;
 }
 
 function isAdditiveSelection(event: { evt: Event }): boolean {
@@ -584,6 +996,7 @@ export function DiagramCanvas({
   const [infographicPickerOpen, setInfographicPickerOpen] = useState(false);
   const [uploadingImageId, setUploadingImageId] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [placementError, setPlacementError] = useState<string | null>(null);
   const [iconSearch, setIconSearch] = useState("");
   const [viewportWidth, setViewportWidth] = useState(CANVAS_WIDTH);
   const [readOnlyZoom, setReadOnlyZoom] = useState(1);
@@ -599,6 +1012,13 @@ export function DiagramCanvas({
   const shapeRefs = useRef(new Map<string, Konva.Group>());
   const documentRef = useRef(document);
   const dragBeforeRef = useRef<DiagramDocument | null>(null);
+  const lineSegmentDragRef = useRef<{
+    lineId: string;
+    segmentIndex: number;
+    points: number[];
+    pointerStart: LinePoint;
+    originalDocument: DiagramDocument;
+  } | null>(null);
   const undoRef = useRef<DiagramDocument[]>([]);
   const redoRef = useRef<DiagramDocument[]>([]);
   const lastIncomingSignatureRef = useRef(incomingSignature);
@@ -683,8 +1103,16 @@ export function DiagramCanvas({
   }
 
   function addShape(kind: DiagramShapeKind) {
-    const shape = makeShape(kind, documentRef.current.shapes.length);
-    commit({ ...documentRef.current, shapes: [...documentRef.current.shapes, shape] });
+    const current = documentRef.current;
+    const shape = makeShape(kind, current.shapes.length);
+    const position = findOpenPosition(current.shapes, shape.width, shape.height);
+    if (!position) {
+      setPlacementError("No open space is available. Move or resize an object, then try again.");
+      return;
+    }
+    setPlacementError(null);
+    const positionedShape = { ...shape, ...position };
+    commit({ ...current, shapes: [...current.shapes, positionedShape] });
     setSelected({ kind: "shape", id: shape.id });
     setSelectedShapeIds([shape.id]);
     setSelectedLineIds([]);
@@ -693,8 +1121,16 @@ export function DiagramCanvas({
   }
 
   function addIcon(name: DiagramIconName) {
-    const shape = makeIcon(name, documentRef.current.shapes.length);
-    commit({ ...documentRef.current, shapes: [...documentRef.current.shapes, shape] });
+    const current = documentRef.current;
+    const shape = makeIcon(name, current.shapes.length);
+    const position = findOpenPosition(current.shapes, shape.width, shape.height);
+    if (!position) {
+      setPlacementError("No open space is available. Move or resize an object, then try again.");
+      return;
+    }
+    setPlacementError(null);
+    const positionedShape = { ...shape, ...position };
+    commit({ ...current, shapes: [...current.shapes, positionedShape] });
     setSelected({ kind: "shape", id: shape.id });
     setSelectedShapeIds([shape.id]);
     setSelectedLineIds([]);
@@ -731,13 +1167,21 @@ export function DiagramCanvas({
     event.target.value = "";
     if (!file || !onUploadImage) return;
     const current = documentRef.current;
+    setUploadError(null);
     const existing = selectedShapeIds
       .map((id) => current.shapes.find((shape) => shape.id === id))
       .find((shape) => shape?.kind === "image");
-    const shape = existing ?? makeImageShape(
-      current.shapes.length,
-      Math.min(MAX_CANVAS_HEIGHT - 150, canvasHeight(current) + 24),
-    );
+    let shape = existing;
+    if (!shape) {
+      const newShape = makeImageShape(current.shapes.length, 36);
+      const position = findOpenPosition(current.shapes, newShape.width, newShape.height);
+      if (!position) {
+        setPlacementError("No open space is available. Move or resize an object, then try again.");
+        return;
+      }
+      shape = { ...newShape, ...position };
+    }
+    setPlacementError(null);
     const next = existing
       ? current
       : { ...current, shapes: [...current.shapes, shape] };
@@ -840,7 +1284,10 @@ export function DiagramCanvas({
     const y = Math.max(0, Math.min(MAX_CANVAS_HEIGHT, position.y));
     const snap = nearestSnapPoint(x, y);
     const start = snap ? { x1: snap.x, y1: snap.y, start_shape_id: snap.shapeId, start_anchor_x: snap.anchorX, start_anchor_y: snap.anchorY } : { x1: x, y1: y, start_shape_id: null, start_anchor_x: null, start_anchor_y: null };
-    setLinePreview({ ...start, x2: start.x1, y2: start.y1, end_shape_id: null, end_anchor_x: null, end_anchor_y: null });
+    const route = lineTool === "curve" || lineTool === "orthogonal" || lineTool === "straight"
+      ? lineTool
+      : "orthogonal";
+    setLinePreview({ route, ...start, x2: start.x1, y2: start.y1, end_shape_id: null, end_anchor_x: null, end_anchor_y: null });
     setSnapPreview(snap ? { x: snap.x, y: snap.y } : null);
   }
 
@@ -851,7 +1298,7 @@ export function DiagramCanvas({
     setSnapPreview(null);
     if (Math.hypot(preview.x2 - preview.x1, preview.y2 - preview.y1) < 8) return;
     const line: DiagramLine = {
-      id: crypto.randomUUID(), ...orderLineEndpoints(preview), color: "#475569", stroke_width: 2,
+      id: crypto.randomUUID(), ...preview, color: "#475569", stroke_width: 2,
       arrow_start: lineTool === "start-arrow" || lineTool === "both-arrows",
       arrow_end: lineTool === "end-arrow" || lineTool === "both-arrows",
     };
@@ -1104,7 +1551,10 @@ export function DiagramCanvas({
     });
     const selectedGroupIds = new Set(shapesInArea.flatMap((shape) => shape.group_id ? [shape.group_id] : []));
     const shapes = documentRef.current.shapes.filter((shape) => shapesInArea.includes(shape) || (shape.group_id && selectedGroupIds.has(shape.group_id)));
-    const lines = documentRef.current.lines.filter((line) => polylineIntersectsRect(linePoints(line), area));
+    const linePaths = routeLinePaths(documentRef.current.lines, documentRef.current.shapes);
+    const lines = documentRef.current.lines.filter((line) =>
+      polylineIntersectsRect(linePaths.get(line.id) ?? [], area),
+    );
     const shapesById = new Map(documentRef.current.shapes.map((shape) => [shape.id, shape]));
     const connectors = documentRef.current.connectors.filter((edge) => {
       const source = shapesById.get(edge.source_id); const target = shapesById.get(edge.target_id);
@@ -1122,9 +1572,13 @@ export function DiagramCanvas({
   const selectedConnector = selected?.kind === "connector" ? document.connectors.find((edge) => edge.id === selected.id) : undefined;
   const selectedLine = selected?.kind === "line" ? document.lines.find((line) => line.id === selected.id) : undefined;
   const targetById = new Map(document.shapes.map((shape) => [shape.id, shape]));
+  const routedLinePaths = useMemo(
+    () => routeLinePaths(document.lines, document.shapes),
+    [document.lines, document.shapes],
+  );
   const sceneWidth = viewportWidth * (readOnly ? readOnlyZoom : 1);
   const stageScale = sceneWidth / CANVAS_WIDTH;
-  const contentHeight = canvasHeight(document);
+  const contentHeight = canvasHeight(document, routedLinePaths);
 
   return (
     <div className="flex flex-col gap-2">
@@ -1146,7 +1600,8 @@ export function DiagramCanvas({
               </button>
             </>}
             {([
-              ["line", "Line"], ["start-arrow", "Left arrow"], ["end-arrow", "Right arrow"], ["both-arrows", "Both arrows"],
+              ["straight", "Straight line"], ["curve", "Curved line"], ["orthogonal", "Right-angle line"],
+              ["start-arrow", "Start arrow"], ["end-arrow", "End arrow"], ["both-arrows", "Both arrows"],
             ] as const).map(([tool, label]) => (
               <button key={tool} type="button" onClick={() => { setLineTool((current) => current === tool ? null : tool); setSelected(null); setSelectedShapeIds([]); setSelectedLineIds([]); setSelectedConnectorIds([]); }} aria-pressed={lineTool === tool} className={`rounded border px-2 py-1 text-xs ${lineTool === tool ? "border-accent bg-accent/10 text-accent" : "border-border hover:bg-muted"}`}>
                 {label}
@@ -1165,7 +1620,8 @@ export function DiagramCanvas({
             </>}
           </div>
           {uploadError && <p role="alert" className="text-xs text-destructive">{uploadError}</p>}
-          {lineTool && <p className="text-xs text-muted-foreground">Drag on the canvas to draw a line. Endpoints snap to nearby shape outlines; drag an endpoint away to detach it.</p>}
+          {placementError && <p role="alert" className="text-xs text-destructive">{placementError}</p>}
+          {lineTool && <p className="text-xs text-muted-foreground">Drag on the canvas to draw. Endpoints snap to nearby shape-edge centers; drag away to detach or reposition freely.</p>}
           {selectedShape && (
             <div className="flex flex-wrap items-center gap-2 rounded border border-border bg-muted/40 p-2">
               {selectedShape.kind === "icon" ? <>
@@ -1200,10 +1656,12 @@ export function DiagramCanvas({
           )}
           {selectedLine && (
             <div className="flex flex-wrap items-center gap-2 rounded border border-border bg-muted/40 p-2">
+              <label className="flex items-center gap-1 text-xs">Type <select aria-label="Line type" value={selectedLine.route} onChange={(event) => updateLine(selectedLine.id, { route: event.target.value as DiagramLineRoute })} className="h-7 rounded border border-border bg-background px-1"><option value="straight">Straight</option><option value="curve">Curve</option><option value="orthogonal">Right angle</option></select></label>
               <label className="flex items-center gap-1 text-xs">Line <input aria-label="Line color" type="color" value={selectedLine.color} onChange={(event) => updateLine(selectedLine.id, { color: event.target.value })} /></label>
               <label className="flex items-center gap-1 text-xs">Width <input aria-label="Line width" type="number" min={1} max={10} value={selectedLine.stroke_width} onChange={(event) => updateLine(selectedLine.id, { stroke_width: Math.max(1, Math.min(10, Number(event.target.value) || 1)) })} className="h-7 w-14 rounded border border-border bg-background px-1" /></label>
-              <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={selectedLine.arrow_start} onChange={(event) => updateLine(selectedLine.id, { arrow_start: event.target.checked })} /> Left arrow</label>
-              <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={selectedLine.arrow_end} onChange={(event) => updateLine(selectedLine.id, { arrow_end: event.target.checked })} /> Right arrow</label>
+              <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={selectedLine.arrow_start} onChange={(event) => updateLine(selectedLine.id, { arrow_start: event.target.checked })} /> Start arrow</label>
+              <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={selectedLine.arrow_end} onChange={(event) => updateLine(selectedLine.id, { arrow_end: event.target.checked })} /> End arrow</label>
+              {selectedLine.route === "orthogonal" && <span className="text-xs text-muted-foreground">Drag a segment or bend handle to refine the route.</span>}
             </div>
           )}
         </>
@@ -1307,13 +1765,17 @@ export function DiagramCanvas({
               </Group>
             ))}
             {document.lines.map((line) => {
+              const points = routedLinePaths.get(line.id) ?? [];
               const selectLine = (event: { evt: Event }) => { if (!readOnly) onLineClick(line.id, isAdditiveSelection(event)); };
               const finishMove = (event: { target: Konva.Node }) => {
-                const dx = Math.max(-Math.min(line.x1, line.x2), Math.min(CANVAS_WIDTH - Math.max(line.x1, line.x2), event.target.x()));
-                const dy = Math.max(-Math.min(line.y1, line.y2), Math.min(MAX_CANVAS_HEIGHT - Math.max(line.y1, line.y2), event.target.y()));
+                const boundsX = [line.x1, line.x2, ...(line.waypoints ?? []).map((point) => point.x)];
+                const boundsY = [line.y1, line.y2, ...(line.waypoints ?? []).map((point) => point.y)];
+                const dx = Math.max(-Math.min(...boundsX), Math.min(CANVAS_WIDTH - Math.max(...boundsX), event.target.x()));
+                const dy = Math.max(-Math.min(...boundsY), Math.min(MAX_CANVAS_HEIGHT - Math.max(...boundsY), event.target.y()));
                 if (dx || dy) updateLine(line.id, {
                   ...endpointPatch("start", line.x1 + dx, line.y1 + dy),
                   ...endpointPatch("end", line.x2 + dx, line.y2 + dy),
+                  ...(line.waypoints ? { waypoints: line.waypoints.map((point) => ({ x: point.x + dx, y: point.y + dy })) } : {}),
                 });
                 event.target.position({ x: 0, y: 0 });
               };
@@ -1328,18 +1790,104 @@ export function DiagramCanvas({
                 if (snap) event.target.position({ x: snap.x, y: snap.y });
                 setSnapPreview(snap ? { x: snap.x, y: snap.y } : null);
               };
+              const beginSegmentDrag = (segmentIndex: number, event: { target: Konva.Node }) => {
+                const pointer = event.target.getStage()?.getPointerPosition();
+                if (!pointer) return;
+                const originalDocument = copyDocument(documentRef.current);
+                dragBeforeRef.current = originalDocument;
+                lineSegmentDragRef.current = {
+                  lineId: line.id,
+                  segmentIndex,
+                  points,
+                  pointerStart: { x: pointer.x / stageScale, y: pointer.y / stageScale },
+                  originalDocument,
+                };
+              };
+              const moveSegmentDrag = (event: { target: Konva.Node }) => {
+                const active = lineSegmentDragRef.current;
+                const pointer = event.target.getStage()?.getPointerPosition();
+                if (!active || !pointer) return;
+                const waypoints = moveRouteSegment(
+                  active.points,
+                  active.segmentIndex,
+                  pointer.x / stageScale - active.pointerStart.x,
+                  pointer.y / stageScale - active.pointerStart.y,
+                );
+                if (waypoints) {
+                  const next = {
+                    ...active.originalDocument,
+                    lines: active.originalDocument.lines.map((item) => item.id === active.lineId ? { ...item, waypoints } : item),
+                  };
+                  setLive(next, false);
+                }
+                event.target.position({ x: 0, y: 0 });
+              };
+              const finishSegmentDrag = (event: { target: Konva.Node }) => {
+                event.target.position({ x: 0, y: 0 });
+                const before = dragBeforeRef.current;
+                if (before && JSON.stringify(before) !== JSON.stringify(documentRef.current)) {
+                  undoRef.current.push(before);
+                  if (undoRef.current.length > 60) undoRef.current.shift();
+                  redoRef.current = [];
+                  onChange?.(documentRef.current);
+                }
+                dragBeforeRef.current = null;
+                lineSegmentDragRef.current = null;
+              };
+              const finishBendDrag = (bendIndex: number, event: { target: Konva.Node }) => {
+                updateLine(line.id, {
+                  waypoints: moveRouteBend(points, bendIndex, event.target.x(), event.target.y(), line),
+                });
+              };
               const commonProps = {
-                points: linePoints(line), stroke: line.color,
+                points, tension: line.route === "curve" ? 0.5 : 0, stroke: line.color,
                 strokeWidth: line.stroke_width, hitStrokeWidth: 16, listening: !readOnly,
                 draggable: !readOnly && !lineTool, onClick: selectLine, onTap: selectLine,
                 onDragEnd: finishMove,
               };
               const isSelected = selectedLineIds.includes(line.id);
               return <Group key={line.id}>
-                <Line points={linePoints(line)} stroke="transparent" strokeWidth={24} hitStrokeWidth={24} listening={!readOnly} draggable={!readOnly && !lineTool} onClick={selectLine} onTap={selectLine} onDragEnd={finishMove} />
+                <Line points={points} tension={line.route === "curve" ? 0.5 : 0} stroke="transparent" strokeWidth={24} hitStrokeWidth={24} listening={!readOnly} draggable={!readOnly && !lineTool} onClick={selectLine} onTap={selectLine} onDragEnd={finishMove} />
                 {line.arrow_start || line.arrow_end
                   ? <Arrow {...commonProps} fill={line.color} pointerLength={10} pointerWidth={10} pointerAtBeginning={line.arrow_start} pointerAtEnding={line.arrow_end} />
                   : <Line {...commonProps} />}
+                {isSelected && !readOnly && line.route === "orthogonal" && (() => {
+                  const route = flatLinePoints(points);
+                  return <>
+                    {Array.from({ length: Math.max(0, route.length - 3) }, (_, segmentOffset) => {
+                      const segmentIndex = segmentOffset + 1;
+                      const start = route[segmentIndex]!;
+                      const end = route[segmentIndex + 1]!;
+                      return <Line
+                        key={`segment-${segmentIndex}`}
+                        points={[start.x, start.y, end.x, end.y]}
+                        stroke="transparent"
+                        strokeWidth={18}
+                        hitStrokeWidth={18}
+                        listening
+                        draggable={!lineTool}
+                        onClick={selectLine}
+                        onTap={selectLine}
+                        onDragStart={(event) => beginSegmentDrag(segmentIndex, event)}
+                        onDragMove={moveSegmentDrag}
+                        onDragEnd={finishSegmentDrag}
+                      />;
+                    })}
+                    {route.slice(2, -2).map((point, bendIndex) => (
+                      <Circle
+                        key={`bend-${bendIndex}`}
+                        x={point.x}
+                        y={point.y}
+                        radius={5}
+                        fill="#ffffff"
+                        stroke={line.color}
+                        strokeWidth={2}
+                        draggable={!lineTool}
+                        onDragEnd={(event) => finishBendDrag(bendIndex, event)}
+                      />
+                    ))}
+                  </>;
+                })()}
                 {isSelected && !readOnly && <>
                   <Circle x={line.x1} y={line.y1} radius={6} fill="#ffffff" stroke={line.color} strokeWidth={2} draggable={!lineTool} onDragMove={previewEndpointSnap} onDragEnd={(event) => handleEndpointMove("start", event)} />
                   <Circle x={line.x2} y={line.y2} radius={6} fill="#ffffff" stroke={line.color} strokeWidth={2} draggable={!lineTool} onDragMove={previewEndpointSnap} onDragEnd={(event) => handleEndpointMove("end", event)} />
@@ -1347,12 +1895,12 @@ export function DiagramCanvas({
               </Group>;
             })}
             {linePreview && lineTool && (() => {
-              const orderedPreview = orderLineEndpoints(linePreview);
-              const points = linePoints(orderedPreview);
-              const arrows = lineTool !== "line";
+              const points = linePoints(linePreview, document.shapes, Array.from(routedLinePaths.values()));
+              const tension = linePreview.route === "curve" ? 0.5 : 0;
+              const arrows = lineTool === "start-arrow" || lineTool === "end-arrow" || lineTool === "both-arrows";
               return arrows
-                ? <Arrow points={points} stroke="#475569" fill="#475569" strokeWidth={2} pointerLength={10} pointerWidth={10} pointerAtBeginning={lineTool === "start-arrow" || lineTool === "both-arrows"} pointerAtEnding={lineTool === "end-arrow" || lineTool === "both-arrows"} listening={false} />
-                : <Line points={points} stroke="#475569" strokeWidth={2} listening={false} />;
+                ? <Arrow points={points} tension={tension} stroke="#475569" fill="#475569" strokeWidth={2} pointerLength={10} pointerWidth={10} pointerAtBeginning={lineTool === "start-arrow" || lineTool === "both-arrows"} pointerAtEnding={lineTool === "end-arrow" || lineTool === "both-arrows"} listening={false} />
+                : <Line points={points} tension={tension} stroke="#475569" strokeWidth={2} listening={false} />;
             })()}
             {!readOnly && snapPreview && <Circle x={snapPreview.x} y={snapPreview.y} radius={8} fill="#ffffff" stroke="#2563eb" strokeWidth={3} listening={false} />}
             {!readOnly && marquee && <Rect x={Math.min(marquee.x1, marquee.x2)} y={Math.min(marquee.y1, marquee.y2)} width={Math.abs(marquee.x2 - marquee.x1)} height={Math.abs(marquee.y2 - marquee.y1)} fill="rgba(37,99,235,0.10)" stroke="#2563eb" strokeWidth={1} dash={[5, 4]} listening={false} />}
@@ -1382,7 +1930,15 @@ export function DiagramCanvas({
       </div>
       {editingShape && createPortal(<div ref={editorPanelRef} role="dialog" aria-label="Edit shape text" className="fixed z-[10000] w-[min(760px,calc(100vw-16px))] rounded-md border border-accent bg-white p-2 shadow-2xl" style={editorPosition}>
         <RichTextEditor key={editingShape.id} defaultValue={editingText} onChange={setEditingText} placeholder="Type inside this shape…" autoFocus />
-        <div className="mt-2 flex justify-end gap-2"><button type="button" className="rounded border px-3 py-1 text-sm" onClick={() => { cancelTextEditRef.current = true; setEditingShapeId(null); }}>Cancel</button><button type="button" className="rounded bg-accent px-3 py-1 text-sm text-white" onClick={finishShapeText}>Save text</button></div>
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <p role={editingText.length > MAX_SHAPE_TEXT_HTML_LENGTH ? "alert" : "status"} className={`text-xs ${editingText.length > MAX_SHAPE_TEXT_HTML_LENGTH ? "text-destructive" : "text-muted-foreground"}`}>
+            {editingText.length} / {MAX_SHAPE_TEXT_HTML_LENGTH} characters including formatting
+          </p>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="rounded border px-3 py-1 text-sm" onClick={() => { cancelTextEditRef.current = true; setEditingShapeId(null); }}>Cancel</button>
+            <button type="button" disabled={editingText.length > MAX_SHAPE_TEXT_HTML_LENGTH} className="rounded bg-accent px-3 py-1 text-sm text-white disabled:cursor-not-allowed disabled:opacity-50" onClick={finishShapeText}>Save text</button>
+          </div>
+        </div>
       </div>, globalThis.document.body)}
       <Dialog
         open={iconPickerOpen}

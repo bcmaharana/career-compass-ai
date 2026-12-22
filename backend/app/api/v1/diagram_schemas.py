@@ -140,12 +140,20 @@ class DiagramConnectorPayload(BaseModel):
     label: str = Field(default="", max_length=120)
 
 
+class DiagramPointPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    x: float = Field(ge=0, le=1600)
+    y: float = Field(ge=0, le=10000)
+
+
 class DiagramLinePayload(BaseModel):
-    """A manually drawn line whose endpoints may stay attached to shape outlines."""
+    """A drawn line with optional saved orthogonal waypoints and shape-attached endpoints."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: UUID
+    route: Literal["straight", "curve", "orthogonal"] = "orthogonal"
     x1: float = Field(ge=0, le=1600)
     y1: float = Field(ge=0, le=10000)
     x2: float = Field(ge=0, le=1600)
@@ -160,6 +168,7 @@ class DiagramLinePayload(BaseModel):
     end_shape_id: UUID | None = None
     end_anchor_x: float | None = Field(default=None, ge=-1, le=1)
     end_anchor_y: float | None = Field(default=None, ge=-1, le=1)
+    waypoints: list[DiagramPointPayload] | None = Field(default=None, max_length=100)
 
     @model_validator(mode="after")
     def validate_anchors(self) -> DiagramLinePayload:

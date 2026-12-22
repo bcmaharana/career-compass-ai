@@ -49,8 +49,16 @@ export interface DiagramConnector {
   label: string;
 }
 
+export type DiagramLineRoute = "straight" | "curve" | "orthogonal";
+
+export interface DiagramPoint {
+  x: number;
+  y: number;
+}
+
 export interface DiagramLine {
   id: string;
+  route: DiagramLineRoute;
   x1: number;
   y1: number;
   x2: number;
@@ -65,7 +73,10 @@ export interface DiagramLine {
   end_shape_id?: string | null;
   end_anchor_x?: number | null;
   end_anchor_y?: number | null;
+  waypoints?: DiagramPoint[] | null;
 }
+
+export type DiagramLineInput = Omit<DiagramLine, "route"> & { route?: DiagramLineRoute };
 
 export interface DiagramDocument {
   version: 1;
@@ -78,7 +89,7 @@ export type DiagramDocumentInput = {
   version: 1;
   shapes?: DiagramShape[];
   connectors?: DiagramConnector[];
-  lines?: DiagramLine[];
+  lines?: DiagramLineInput[];
 };
 
 export const EMPTY_DIAGRAM: DiagramDocument = { version: 1, shapes: [], connectors: [], lines: [] };

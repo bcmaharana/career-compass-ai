@@ -3173,6 +3173,13 @@ export interface components {
             /** Lines */
             lines?: components["schemas"]["DiagramLinePayload"][];
         };
+        /** DiagramPointPayload */
+        DiagramPointPayload: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
         /**
          * DiagramLinePayload
          * @description A manually drawn line whose endpoints may stay attached to shape outlines.
@@ -3183,6 +3190,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Route
+             * @enum {string}
+             */
+            route: "straight" | "curve" | "orthogonal";
             /** X1 */
             x1: number;
             /** Y1 */
@@ -3223,6 +3235,8 @@ export interface components {
             end_anchor_x?: number | null;
             /** End Anchor Y */
             end_anchor_y?: number | null;
+            /** Waypoints */
+            waypoints?: components["schemas"]["DiagramPointPayload"][] | null;
         };
         /** DiagramShapePayload */
         "DiagramShapePayload-Input": {
