@@ -22,8 +22,9 @@ import type { DiagramConnector, DiagramDocument, DiagramDocumentInput, DiagramIc
 const CANVAS_WIDTH = 1600;
 const MAX_CANVAS_HEIGHT = 10000;
 const MAX_SHAPE_TEXT_HTML_LENGTH = 4000;
+const LINE_STUB_LENGTH = 24;
 type LineTool = DiagramLineRoute | "start-arrow" | "end-arrow" | "both-arrows";
-type InfographicTemplate = "process" | "timeline" | "comparison" | "stats";
+type InfographicTemplate = "process" | "timeline" | "comparison" | "stats" | "swot" | "funnel" | "cycle" | "org-chart";
 type SelectedItem = { kind: "shape" | "connector" | "line"; id: string } | null;
 type EndpointSnap = { x: number; y: number; shapeId: string; anchorX: number; anchorY: number; distance: number };
 type LinePreview = Pick<DiagramLine, "route" | "x1" | "y1" | "x2" | "y2" | "start_shape_id" | "start_anchor_x" | "start_anchor_y" | "end_shape_id" | "end_anchor_x" | "end_anchor_y">;
@@ -204,6 +205,7 @@ function syncAttachedLines(lines: DiagramLine[], shape: DiagramShape): DiagramLi
 function normalizeDocument(document: DiagramDocumentInput): DiagramDocument {
   return {
     version: 1,
+    background_color: document.background_color ?? "#ffffff",
     shapes: structuredClone(document.shapes ?? []).map((shape) => ({
       ...shape,
       font_size: shape.font_size ?? 16,
@@ -426,6 +428,25 @@ function orthogonalizePath(points: LinePoint[], startPort: LinePort | null, endP
   return result;
 }
 
+function routeReversesAtPort(path: LinePoint[], startPort: LinePort | null, endPort: LinePort | null) {
+  const startStub = path[1];
+  const firstPoint = path[2];
+  const endStub = path.at(-2);
+  const lastPoint = path.at(-3);
+  const reverses = (from: LinePoint | undefined, to: LinePoint | undefined, port: LinePort | null) => {
+    if (!from || !to || !port) return false;
+    const delta = port.axis === "horizontal" ? to.x - from.x : to.y - from.y;
+    const aligned = port.axis === "horizontal"
+      ? Math.abs(to.y - from.y) < 0.001
+      : Math.abs(to.x - from.x) < 0.001;
+    return aligned && delta * port.direction < -0.001;
+  };
+  return {
+    start: reverses(startStub, firstPoint, startPort),
+    end: reverses(endStub, lastPoint, endPort),
+  };
+}
+
 function orthogonalBends(
   start: LinePoint,
   end: LinePoint,
@@ -490,24 +511,49 @@ function linePoints(
   const end = { x: line.x2, y: line.y2 };
   const startPort = linePort(line, "start");
   const endPort = linePort(line, "end");
-  const stubLength = 24;
   const startStub = startPort
     ? {
-        x: start.x + (startPort.axis === "horizontal" ? startPort.direction * stubLength : 0),
-        y: start.y + (startPort.axis === "vertical" ? startPort.direction * stubLength : 0),
+        x: start.x + (startPort.axis === "horizontal" ? startPort.direction * LINE_STUB_LENGTH : 0),
+        y: start.y + (startPort.axis === "vertical" ? startPort.direction * LINE_STUB_LENGTH : 0),
       }
     : start;
   const endStub = endPort
     ? {
-        x: end.x + (endPort.axis === "horizontal" ? endPort.direction * stubLength : 0),
-        y: end.y + (endPort.axis === "vertical" ? endPort.direction * stubLength : 0),
+        x: end.x + (endPort.axis === "horizontal" ? endPort.direction * LINE_STUB_LENGTH : 0),
+        y: end.y + (endPort.axis === "vertical" ? endPort.direction * LINE_STUB_LENGTH : 0),
       }
     : end;
-  if (line.waypoints) {
-    const manualPath = orthogonalizePath([start, startStub, ...line.waypoints, endStub, end], startPort, endPort);
-    return manualPath.flatMap(({ x, y }) => [x, y]);
-  }
   const fallbackPoints = [startStub, ...orthogonalBends(startStub, endStub, startPort, endPort), endStub];
+  if (line.waypoints) {
+    let waypoints = line.waypoints;
+    let manualPath = orthogonalizePath([start, startStub, ...waypoints, endStub, end], startPort, endPort);
+    let reversals = routeReversesAtPort(manualPath, startPort, endPort);
+    while (waypoints.length && (reversals.start || reversals.end)) {
+      if (reversals.start) waypoints = waypoints.slice(1);
+      if (reversals.end) waypoints = waypoints.slice(0, -1);
+      manualPath = orthogonalizePath([start, startStub, ...waypoints, endStub, end], startPort, endPort);
+      reversals = routeReversesAtPort(manualPath, startPort, endPort);
+    }
+    if (!waypoints.length) {
+      const routedStubs = avoidShapeObstacles ? routeAroundShapes(fallbackPoints, shapes, lineObstacles) : fallbackPoints;
+      return [start, ...routedStubs, end].flatMap(({ x, y }) => [x, y]);
+    }
+    if (!avoidShapeObstacles) return manualPath.flatMap(({ x, y }) => [x, y]);
+
+    const startStubIndex = startPort ? 1 : 0;
+    const endStubIndex = endPort ? manualPath.length - 2 : manualPath.length - 1;
+    const routedPath = manualPath.slice(0, startStubIndex + 1);
+    for (let index = startStubIndex + 1; index <= endStubIndex; index++) {
+      const nextLeg = routeAroundShapes(
+        [routedPath.at(-1)!, manualPath[index]!],
+        shapes,
+        lineObstacles,
+      );
+      routedPath.push(...nextLeg.slice(1));
+    }
+    if (endPort) routedPath.push(manualPath.at(-1)!);
+    return routedPath.flatMap(({ x, y }) => [x, y]);
+  }
   if (!avoidShapeObstacles) return [start, ...fallbackPoints, end].flatMap(({ x, y }) => [x, y]);
   const routedStubs = routeAroundShapes(fallbackPoints, shapes, lineObstacles);
   return [start, ...routedStubs, end].flatMap(({ x, y }) => [x, y]);
@@ -707,41 +753,165 @@ function routeLinePaths(
   return paths;
 }
 
-function moveRouteSegment(points: number[], segmentIndex: number, dx: number, dy: number): DiagramPoint[] | null {
+function routeIntersectsShapes(
+  route: LinePoint[],
+  shapes: DiagramShape[],
+  startEndpointAttached: boolean,
+  endEndpointAttached: boolean,
+): boolean {
+  const obstacles = shapes.map((shape) => {
+    const bounds = shapeBounds(shape);
+    return { left: bounds.x - 12, right: bounds.x + bounds.width + 12, top: bounds.y - 12, bottom: bounds.y + bounds.height + 12 };
+  });
+  return route.slice(1).some((point, index) => {
+    if ((index === 0 && startEndpointAttached) || (index === route.length - 2 && endEndpointAttached)) return false;
+    const previous = route[index]!;
+    return obstacles.some((bounds) => {
+      if (Math.abs(previous.y - point.y) < 0.001) {
+        return previous.y > bounds.top && previous.y < bounds.bottom
+          && Math.max(Math.min(previous.x, point.x), bounds.left) < Math.min(Math.max(previous.x, point.x), bounds.right);
+      }
+      if (Math.abs(previous.x - point.x) < 0.001) {
+        return previous.x > bounds.left && previous.x < bounds.right
+          && Math.max(Math.min(previous.y, point.y), bounds.top) < Math.min(Math.max(previous.y, point.y), bounds.bottom);
+      }
+      return false;
+    });
+  });
+}
+
+function moveRouteSegment(
+  points: number[],
+  segmentIndex: number,
+  dx: number,
+  dy: number,
+  shapes: DiagramShape[] = [],
+  startEndpointAttached = false,
+  endEndpointAttached = false,
+): DiagramPoint[] | null {
   const route = flatLinePoints(points);
   if (segmentIndex < 1 || segmentIndex > route.length - 3) return null;
   const start = route[segmentIndex]!;
   const end = route[segmentIndex + 1]!;
   const startIsStub = segmentIndex === 1;
   const endIsStub = segmentIndex + 1 === route.length - 2;
-  if (Math.abs(start.y - end.y) < 0.001) {
-    const offset = Math.max(-Math.min(start.y, end.y), Math.min(MAX_CANVAS_HEIGHT - Math.max(start.y, end.y), dy));
-    const nextY = start.y + offset;
-    if (startIsStub) route.splice(segmentIndex + 1, 0, { x: start.x, y: nextY });
-    else start.y = nextY;
-    if (endIsStub) route.splice(route.length - 2, 0, { x: end.x, y: nextY });
-    else end.y = nextY;
-  } else {
-    const offset = Math.max(-Math.min(start.x, end.x), Math.min(CANVAS_WIDTH - Math.max(start.x, end.x), dx));
-    const nextX = start.x + offset;
-    if (startIsStub) route.splice(segmentIndex + 1, 0, { x: nextX, y: start.y });
-    else start.x = nextX;
-    if (endIsStub) route.splice(route.length - 2, 0, { x: nextX, y: end.y });
-    else end.x = nextX;
+  const horizontal = Math.abs(start.y - end.y) < 0.001;
+  const coordinate = horizontal ? start.y : start.x;
+  const offset = horizontal
+    ? Math.max(-Math.min(start.y, end.y), Math.min(MAX_CANVAS_HEIGHT - Math.max(start.y, end.y), dy))
+    : Math.max(-Math.min(start.x, end.x), Math.min(CANVAS_WIDTH - Math.max(start.x, end.x), dx));
+  const target = coordinate + offset;
+  const moveTo = (nextCoordinate: number) => {
+    const movedRoute = route.map((point) => ({ ...point }));
+    const movedStart = movedRoute[segmentIndex]!;
+    const movedEnd = movedRoute[segmentIndex + 1]!;
+    if (horizontal) {
+      if (startIsStub) movedRoute.splice(segmentIndex + 1, 0, { x: movedStart.x, y: nextCoordinate });
+      else movedStart.y = nextCoordinate;
+      if (endIsStub) movedRoute.splice(movedRoute.length - 2, 0, { x: movedEnd.x, y: nextCoordinate });
+      else movedEnd.y = nextCoordinate;
+    } else {
+      if (startIsStub) movedRoute.splice(segmentIndex + 1, 0, { x: nextCoordinate, y: movedStart.y });
+      else movedStart.x = nextCoordinate;
+      if (endIsStub) movedRoute.splice(movedRoute.length - 2, 0, { x: nextCoordinate, y: movedEnd.y });
+      else movedEnd.x = nextCoordinate;
+    }
+    return movedRoute;
+  };
+
+  let movedRoute = moveTo(target);
+  if (shapes.length && !routeIntersectsShapes(route, shapes, startEndpointAttached, endEndpointAttached)) {
+    const direction = Math.sign(offset);
+    const boundaries = shapes.flatMap((shape) => {
+      const bounds = shapeBounds(shape);
+      const low = horizontal ? bounds.y - 12 : bounds.x - 12;
+      const high = horizontal ? bounds.y + bounds.height + 12 : bounds.x + bounds.width + 12;
+      return [low, high];
+    }).filter((boundary) => direction > 0
+      ? boundary > coordinate && boundary < target
+      : boundary < coordinate && boundary > target)
+      .sort((a, b) => direction > 0 ? a - b : b - a);
+    for (const candidate of [...new Set([...boundaries, target])]) {
+      const candidateRoute = moveTo(candidate);
+      if (routeIntersectsShapes(candidateRoute, shapes, startEndpointAttached, endEndpointAttached)) break;
+      movedRoute = candidateRoute;
+    }
   }
-  return route.slice(2, -2);
+  return movedRoute.slice(2, -2);
 }
 
-function moveRouteBend(points: number[], bendIndex: number, x: number, y: number, line: DiagramLine): DiagramPoint[] {
+function moveRouteBend(
+  points: number[],
+  bendIndex: number,
+  x: number,
+  y: number,
+  shapes: DiagramShape[] = [],
+  startEndpointAttached = false,
+  endEndpointAttached = false,
+): DiagramPoint[] | null {
   const route = flatLinePoints(points);
   const routeIndex = bendIndex + 2;
-  if (!route[routeIndex]) return line.waypoints ?? [];
-  route[routeIndex] = {
-    x: Math.max(0, Math.min(CANVAS_WIDTH, x)),
-    y: Math.max(0, Math.min(MAX_CANVAS_HEIGHT, y)),
-  };
-  return orthogonalizePath(route, linePort(line, "start"), linePort(line, "end"))
-    .slice(2, -2);
+  const previous = route[routeIndex - 1];
+  const bend = route[routeIndex];
+  const next = route[routeIndex + 1];
+  if (!previous || !bend || !next) return null;
+
+  const dx = x - bend.x;
+  const dy = y - bend.y;
+  const incomingVertical = Math.abs(previous.x - bend.x) < 0.001;
+  const outgoingVertical = Math.abs(bend.x - next.x) < 0.001;
+  const verticalSegmentIndex = incomingVertical
+    ? outgoingVertical ? null : routeIndex - 1
+    : outgoingVertical ? routeIndex : null;
+  const horizontalSegmentIndex = incomingVertical
+    ? outgoingVertical ? null : routeIndex
+    : outgoingVertical ? routeIndex - 1 : null;
+  const segmentIndex = Math.abs(dx) >= Math.abs(dy) ? verticalSegmentIndex : horizontalSegmentIndex;
+  if (segmentIndex == null) return null;
+  return moveRouteSegment(points, segmentIndex, dx, dy, shapes, startEndpointAttached, endEndpointAttached);
+}
+
+function constrainRouteBend(points: number[], bendIndex: number, x: number, y: number): LinePoint | null {
+  const original = flatLinePoints(points)[bendIndex + 2];
+  if (!original) return null;
+  return Math.abs(x - original.x) >= Math.abs(y - original.y)
+    ? { x, y: original.y }
+    : { x: original.x, y };
+}
+
+function reflowEndpointWaypoints(
+  line: DiagramLine,
+  points: number[],
+  endpoint: "start" | "end",
+  patch: Partial<DiagramLine>,
+): DiagramPoint[] | null | undefined {
+  if (line.route !== "orthogonal" || line.waypoints == null) return undefined;
+  if (line.waypoints.length === 0) return null;
+
+  const route = flatLinePoints(points);
+  const adjacentPoints = endpoint === "start"
+    ? [route[1], route[2]]
+    : [route.at(-3), route.at(-2)];
+  const [segmentStart, segmentEnd] = adjacentPoints;
+  if (!segmentStart || !segmentEnd) return line.waypoints;
+
+  const updatedLine = { ...line, ...patch };
+  const port = linePort(updatedLine, endpoint);
+  const x = endpoint === "start" ? updatedLine.x1 : updatedLine.x2;
+  const y = endpoint === "start" ? updatedLine.y1 : updatedLine.y2;
+  const stub = port
+    ? {
+        x: x + (port.axis === "horizontal" ? port.direction * LINE_STUB_LENGTH : 0),
+        y: y + (port.axis === "vertical" ? port.direction * LINE_STUB_LENGTH : 0),
+      }
+    : { x, y };
+  const waypoints = line.waypoints.map((point) => ({ ...point }));
+  const waypointIndex = endpoint === "start" ? 0 : waypoints.length - 1;
+  const adjacentWaypoint = waypoints[waypointIndex]!;
+  waypoints[waypointIndex] = Math.abs(segmentStart.y - segmentEnd.y) < 0.001
+    ? { ...adjacentWaypoint, y: stub.y }
+    : { ...adjacentWaypoint, x: stub.x };
+  return waypoints;
 }
 
 function rectsIntersect(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }): boolean {
@@ -1018,7 +1188,7 @@ function makeInfographicTemplate(
     addShape(760, y + 225, 80, 80, "VS", "#0f172a", "circle", {
       font_size: 18, text_color: "#ffffff", stroke: "#ffffff", stroke_width: 4,
     });
-  } else {
+  } else if (template === "stats") {
     const metrics = [
       { label: "Engagement", value: "75%", progress: 0.75, icon: "activity" as const, accent: "#2563eb", fill: "#eff6ff", trend: "ON TRACK" },
       { label: "Completion", value: "60%", progress: 0.6, icon: "check" as const, accent: "#059669", fill: "#ecfdf5", trend: "GROWING" },
@@ -1047,6 +1217,126 @@ function makeInfographicTemplate(
         font_size: 11, text_color: "#64748b", stroke: "#ffffff", text_align: "left", bold: false,
       });
     });
+  } else if (template === "swot") {
+    const areas = [
+      { title: "Strengths", icon: "award" as const, detail: "Strong capabilities\nTrusted expertise\nClear differentiators", x: 60, top: y + 95, fill: "#eff6ff", accent: "#2563eb" },
+      { title: "Weaknesses", icon: "search" as const, detail: "Skills to develop\nResource constraints\nProcesses to improve", x: 810, top: y + 95, fill: "#fff7ed", accent: "#ea580c" },
+      { title: "Opportunities", icon: "lightbulb" as const, detail: "Emerging market needs\nNew partnerships\nRoom to innovate", x: 60, top: y + 270, fill: "#ecfdf5", accent: "#059669" },
+      { title: "Threats", icon: "shield-check" as const, detail: "Competitive pressure\nChanging expectations\nExternal risks", x: 810, top: y + 270, fill: "#fdf2f8", accent: "#db2777" },
+    ];
+    addHeading("SWOT analysis", "Map internal strengths and weaknesses alongside external opportunities and threats.");
+    areas.forEach((area) => {
+      addShape(area.x, area.top, 730, 150, "", area.fill, "rectangle", { stroke: area.accent, stroke_width: 2 });
+      addIcon(area.icon, area.x + 22, area.top + 22, 38, area.accent);
+      addShape(area.x + 76, area.top + 15, 620, 35, area.title, area.fill, "rectangle", {
+        font_size: 20, text_color: area.accent, stroke: area.fill, text_align: "left",
+      });
+      addShape(area.x + 76, area.top + 54, 620, 82, area.detail, area.fill, "rectangle", {
+        font_size: 15, text_color: "#475569", stroke: area.fill, text_align: "left", bold: false,
+      });
+    });
+  } else if (template === "funnel") {
+    const stages = [
+      { label: "01  AWARENESS - Reach the right audience", width: 1420, fill: "#2563eb" },
+      { label: "02  INTEREST - Spark curiosity and engagement", width: 1180, fill: "#0891b2" },
+      { label: "03  CONSIDERATION - Show the value", width: 940, fill: "#059669" },
+      { label: "04  ACTION - Turn intent into results", width: 700, fill: "#d97706" },
+    ];
+    addHeading("From awareness to action", "Show how an audience, idea, or opportunity moves through each stage.");
+    stages.forEach((stage, stageIndex) => {
+      addShape((CANVAS_WIDTH - stage.width) / 2, y + 100 + stageIndex * 78, stage.width, 64, stage.label, stage.fill, "rectangle", {
+        font_size: 16, text_color: "#ffffff", stroke: stage.fill, stroke_width: 2,
+      });
+    });
+  } else if (template === "cycle") {
+    const steps = [
+      { title: "Plan", body: "Choose a goal and agree on the next move.", icon: "target" as const, fill: "#eff6ff", accent: "#2563eb" },
+      { title: "Act", body: "Put the plan into motion.", icon: "rocket" as const, fill: "#ecfdf5", accent: "#059669" },
+      { title: "Learn", body: "Review results and capture insights.", icon: "search" as const, fill: "#fffbeb", accent: "#d97706" },
+      { title: "Adapt", body: "Refine the approach and begin again.", icon: "sparkles" as const, fill: "#fdf2f8", accent: "#db2777" },
+    ];
+    addHeading("A cycle of continuous improvement", "Repeat the loop: make progress, learn from it, and adapt.");
+    const positions = [
+      { x: 170, top: y + 100 },
+      { x: 900, top: y + 100 },
+      { x: 900, top: y + 280 },
+      { x: 170, top: y + 280 },
+    ];
+    const cards = steps.map((step, stepIndex) => {
+      const { x, top } = positions[stepIndex]!;
+      const card = addShape(x, top, 530, 125, "", step.fill, "rectangle", { stroke: step.accent, stroke_width: 2 });
+      addShape(x, top, 530, 8, "", step.accent, "rectangle", { stroke: step.accent });
+      addShape(x + 22, top + 23, 46, 46, String(stepIndex + 1), step.accent, "circle", {
+        font_size: 16, text_color: "#ffffff", stroke: step.accent,
+      });
+      addIcon(step.icon, x + 458, top + 32, 38, step.accent);
+      addShape(x + 84, top + 19, 350, 34, step.title, step.fill, "rectangle", {
+        font_size: 21, text_color: "#0f172a", stroke: step.fill, text_align: "left",
+      });
+      addShape(x + 84, top + 56, 350, 48, step.body, step.fill, "rectangle", {
+        font_size: 14, text_color: "#475569", stroke: step.fill, text_align: "left", bold: false,
+      });
+      return card;
+    });
+    cards.forEach((source, stepIndex) => {
+      connectors.push({
+        id: crypto.randomUUID(),
+        source_id: source.id,
+        target_id: cards[(stepIndex + 1) % cards.length]!.id,
+        color: steps[stepIndex]!.accent,
+        stroke_width: 3,
+        arrow: true,
+        label: "",
+      });
+    });
+  } else {
+    const addOrgNode = (
+      x: number,
+      top: number,
+      width: number,
+      title: string,
+      detail: string,
+      icon: DiagramIconName,
+      fill: string,
+      accent: string,
+    ) => {
+      const card = addShape(x, top, width, 84, "", fill, "rectangle", { stroke: accent, stroke_width: 2 });
+      addIcon(icon, x + 16, top + 26, 32, accent);
+      addShape(x + 58, top + 11, width - 74, 30, title, fill, "rectangle", {
+        font_size: 17, text_color: "#0f172a", stroke: fill, text_align: "left",
+      });
+      addShape(x + 58, top + 42, width - 74, 30, detail, fill, "rectangle", {
+        font_size: 12, text_color: "#475569", stroke: fill, text_align: "left", bold: false,
+      });
+      return card;
+    };
+    addHeading("How the team fits together", "Clarify ownership, collaboration, and who supports each part of the work.");
+    const leadership = addOrgNode(575, y + 95, 450, "Leadership", "Sets vision and priorities", "users-round", "#eff6ff", "#2563eb");
+    const product = addOrgNode(200, y + 220, 400, "Product", "Builds the right solution", "workflow", "#ecfdf5", "#059669");
+    const operations = addOrgNode(1000, y + 220, 400, "Operations", "Connects plans to delivery", "compass", "#ecfdf5", "#059669");
+    const teams = [
+      addOrgNode(60, y + 345, 320, "Research", "Finds user needs", "search", "#fffbeb", "#d97706"),
+      addOrgNode(420, y + 345, 320, "Design", "Shapes the experience", "sparkles", "#fffbeb", "#d97706"),
+      addOrgNode(860, y + 345, 320, "Engineering", "Delivers the product", "code-2", "#fdf2f8", "#db2777"),
+      addOrgNode(1220, y + 345, 320, "Customer success", "Supports customers", "heart", "#fdf2f8", "#db2777"),
+    ];
+    const relationships: Array<[DiagramShape, DiagramShape]> = [
+      [leadership, product],
+      [leadership, operations],
+      [product, teams[0]!],
+      [product, teams[1]!],
+      [operations, teams[2]!],
+      [operations, teams[3]!],
+    ];
+    relationships.forEach(([source, target]) => connectors.push({
+        id: crypto.randomUUID(),
+        source_id: source.id,
+        target_id: target.id,
+        color: "#94a3b8",
+        stroke_width: 2,
+        arrow: false,
+        label: "",
+    }));
   }
   return { shapes, connectors };
 }
@@ -1263,6 +1553,10 @@ export function DiagramCanvas({
     setLive(next);
   }
 
+  function updateCanvasBackground(color: string) {
+    commit({ ...documentRef.current, background_color: color });
+  }
+
   function addShape(kind: DiagramShapeKind) {
     const current = documentRef.current;
     const shape = makeShape(kind, current.shapes.length);
@@ -1305,6 +1599,7 @@ export function DiagramCanvas({
     const current = documentRef.current;
     const templateHeights: Record<InfographicTemplate, number> = {
       process: 430, timeline: 360, comparison: 480, stats: 430,
+      swot: 470, funnel: 470, cycle: 460, "org-chart": 470,
     };
     const top = Math.min(MAX_CANVAS_HEIGHT - templateHeights[template], canvasHeight(current) + 40);
     const added = makeInfographicTemplate(template, current.shapes.length, top);
@@ -1755,6 +2050,7 @@ export function DiagramCanvas({
   const sceneWidth = viewportWidth * (readOnly ? readOnlyZoom : 1);
   const stageScale = sceneWidth / CANVAS_WIDTH;
   const contentHeight = canvasHeight(document, routedLinePaths);
+  const renderedHeight = Math.max(contentHeight, !readOnly || lineTool ? 120 : 1);
 
   return (
     <div className="flex flex-col gap-2">
@@ -1762,6 +2058,7 @@ export function DiagramCanvas({
         <>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-xs font-medium text-muted-foreground">Add shape:</span>
+            <label className="flex items-center gap-1 text-xs">Canvas background <input aria-label="Canvas background color" type="color" value={document.background_color} onChange={(event) => updateCanvasBackground(event.target.value)} /></label>
             {(["rectangle", "ellipse", "circle", "triangle", "diamond", "pentagon", "hexagon"] as const).map((kind) => (
               <button key={kind} type="button" onClick={() => addShape(kind)} className="rounded border border-border px-2 py-1 text-xs capitalize hover:bg-muted">
                 {kind === "ellipse" ? "Oval" : kind}
@@ -1833,6 +2130,7 @@ export function DiagramCanvas({
           {selectedLine && (
             <div className="flex flex-wrap items-center gap-2 rounded border border-border bg-muted/40 p-2">
               <label className="flex items-center gap-1 text-xs">Type <select aria-label="Line type" value={selectedLine.route} onChange={(event) => updateLine(selectedLine.id, { route: event.target.value as DiagramLineRoute, waypoints: null })} className="h-7 rounded border border-border bg-background px-1"><option value="straight">Straight</option><option value="curve">Curve</option><option value="orthogonal">Right angle</option></select></label>
+              {selectedLine.route === "orthogonal" && selectedLine.waypoints != null && <button type="button" onClick={() => updateLine(selectedLine.id, { waypoints: null })} className="rounded border border-border px-2 py-1 text-xs hover:bg-muted">Reset route</button>}
               <label className="flex items-center gap-1 text-xs">Line <input aria-label="Line color" type="color" value={selectedLine.color} onChange={(event) => updateLine(selectedLine.id, { color: event.target.value })} /></label>
               <label className="flex items-center gap-1 text-xs">Width <input aria-label="Line width" type="number" min={1} max={10} value={selectedLine.stroke_width} onChange={(event) => updateLine(selectedLine.id, { stroke_width: Math.max(1, Math.min(10, Number(event.target.value) || 1)) })} className="h-7 w-14 rounded border border-border bg-background px-1" /></label>
               <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={selectedLine.arrow_start} onChange={(event) => updateLine(selectedLine.id, { arrow_start: event.target.checked })} /> Start arrow</label>
@@ -1850,15 +2148,15 @@ export function DiagramCanvas({
         <button type="button" onClick={() => setReadOnlyZoom(1)} className="h-7 rounded border border-border px-2 text-xs">Fit</button>
         <button type="button" aria-label="Zoom in diagram" title="Zoom in" onClick={() => setReadOnlyZoom((zoom) => Math.min(2, Math.round((zoom + 0.25) * 100) / 100))} disabled={readOnlyZoom >= 2} className="h-7 w-7 rounded border border-border text-sm disabled:opacity-40">+</button>
       </div>}
-      {contentHeight > 0 || lineTool ? <div
+      {contentHeight > 0 || lineTool || !readOnly ? <div
         role="group"
         aria-label={readOnly ? `Diagram with ${document.shapes.length} shapes, ${document.lines.length} lines, and ${document.connectors.length} attached connections` : "Diagram editor canvas"}
         ref={canvasRef}
-        className={`relative w-full overflow-hidden rounded-md bg-white ${readOnly ? "" : "border border-border"}`}
-        style={{ width: `${(readOnly ? readOnlyZoom : 1) * 100}%`, aspectRatio: `${CANVAS_WIDTH} / ${Math.max(contentHeight, lineTool ? 120 : 1)}` }}
+        className={`relative w-full overflow-hidden rounded-md ${readOnly ? "" : "border border-border"}`}
+        style={{ width: `${(readOnly ? readOnlyZoom : 1) * 100}%`, aspectRatio: `${CANVAS_WIDTH} / ${renderedHeight}`, backgroundColor: document.background_color }}
       >
         <Stage
-          width={sceneWidth} height={sceneWidth * Math.max(contentHeight, lineTool ? 120 : 1) / CANVAS_WIDTH}
+          width={sceneWidth} height={sceneWidth * renderedHeight / CANVAS_WIDTH}
           scaleX={stageScale} scaleY={stageScale}
           style={{ width: "100%", height: "100%" }} listening={!readOnly}
           onMouseDown={(event) => {
@@ -1880,8 +2178,9 @@ export function DiagramCanvas({
           onTouchEnd={finishLineDraw}
         >
           <Layer>
-            {!readOnly && Array.from({ length: Math.ceil(CANVAS_WIDTH / 50) + 1 }, (_, index) => <Line key={`v${index}`} points={[index * 50, 0, index * 50, contentHeight]} stroke="#e2e8f0" strokeWidth={0.5} listening={false} />)}
-            {!readOnly && Array.from({ length: Math.ceil(contentHeight / 50) + 1 }, (_, index) => <Line key={`h${index}`} points={[0, index * 50, CANVAS_WIDTH, index * 50]} stroke="#e2e8f0" strokeWidth={0.5} listening={false} />)}
+            <Rect width={CANVAS_WIDTH} height={renderedHeight} fill={document.background_color} listening={false} />
+            {!readOnly && Array.from({ length: Math.ceil(CANVAS_WIDTH / 50) + 1 }, (_, index) => <Line key={`v${index}`} points={[index * 50, 0, index * 50, renderedHeight]} stroke="#e2e8f0" strokeWidth={0.5} listening={false} />)}
+            {!readOnly && Array.from({ length: Math.ceil(renderedHeight / 50) + 1 }, (_, index) => <Line key={`h${index}`} points={[0, index * 50, CANVAS_WIDTH, index * 50]} stroke="#e2e8f0" strokeWidth={0.5} listening={false} />)}
             {document.connectors.map((connector) => {
               const source = targetById.get(connector.source_id); const target = targetById.get(connector.target_id);
               if (!source || !target) return null;
@@ -1959,7 +2258,9 @@ export function DiagramCanvas({
               const handleEndpointMove = (which: "start" | "end", event: { target: Konva.Node }) => {
                 const x = Math.max(0, Math.min(CANVAS_WIDTH, event.target.x()));
                 const y = Math.max(0, Math.min(MAX_CANVAS_HEIGHT, event.target.y()));
-                updateLine(line.id, endpointPatch(which, x, y));
+                const patch = endpointPatch(which, x, y);
+                const waypoints = reflowEndpointWaypoints(line, points, which, patch);
+                updateLine(line.id, { ...patch, ...(waypoints !== undefined ? { waypoints } : {}) });
                 setSnapPreview(null);
               };
               const previewEndpointSnap = (event: { target: Konva.Node }) => {
@@ -1990,6 +2291,9 @@ export function DiagramCanvas({
                   active.segmentIndex,
                   pointer.x / stageScale - active.pointerStart.x,
                   pointer.y / stageScale - active.pointerStart.y,
+                  active.originalDocument.shapes,
+                  Boolean(line.start_shape_id),
+                  Boolean(line.end_shape_id),
                 );
                 if (waypoints) {
                   const next = {
@@ -2014,9 +2318,25 @@ export function DiagramCanvas({
                 lineSegmentDragRef.current = null;
               };
               const finishBendDrag = (bendIndex: number, event: { target: Konva.Node }) => {
+                const position = constrainRouteBend(points, bendIndex, event.target.x(), event.target.y());
+                if (!position) return;
+                const waypoints = moveRouteBend(
+                  points,
+                  bendIndex,
+                  position.x,
+                  position.y,
+                  document.shapes,
+                  Boolean(line.start_shape_id),
+                  Boolean(line.end_shape_id),
+                );
+                if (!waypoints) return;
                 updateLine(line.id, {
-                  waypoints: moveRouteBend(points, bendIndex, event.target.x(), event.target.y(), line),
+                  waypoints,
                 });
+              };
+              const constrainBendDrag = (bendIndex: number, event: { target: Konva.Node }) => {
+                const position = constrainRouteBend(points, bendIndex, event.target.x(), event.target.y());
+                if (position) event.target.position(position);
               };
               const beginCurveControlDrag = () => {
                 const originalDocument = copyDocument(documentRef.current);
@@ -2103,6 +2423,7 @@ export function DiagramCanvas({
                         stroke={line.color}
                         strokeWidth={2}
                         draggable={!lineTool}
+                        onDragMove={(event) => constrainBendDrag(bendIndex, event)}
                         onDragEnd={(event) => finishBendDrag(bendIndex, event)}
                       />
                     ))}
@@ -2220,6 +2541,10 @@ export function DiagramCanvas({
             ["timeline", "Timeline", "Four milestone cards connected by a visual timeline"],
             ["comparison", "Comparison", "Two polished option cards with scannable feature rows"],
             ["stats", "Statistics", "A KPI dashboard with progress bars and sample metrics"],
+            ["swot", "SWOT analysis", "Map strengths, weaknesses, opportunities, and threats"],
+            ["funnel", "Funnel", "Illustrate stages from awareness through to action"],
+            ["cycle", "Improvement cycle", "Show a repeatable plan, act, learn, and adapt loop"],
+            ["org-chart", "Team org chart", "Visualize leadership, teams, and reporting relationships"],
           ] as const).map(([template, label, description]) => (
             <button key={template} type="button" onClick={() => addInfographic(template)} className="rounded-md border border-border p-4 text-left hover:border-accent hover:bg-muted">
               <span className="block text-sm font-semibold">{label}</span>

@@ -300,19 +300,20 @@
    * applyRainbow()) rather than an inline gradient style — keeps the
    * server-side sanitizer's allowlist (app/core/rich_text.py) to one
    * fixed attribute+value instead of having to trust arbitrary
-   * background/url() CSS coming from the client. Same gradient literal
-   * as .rainbow-border/RAINBOW_GRADIENT_BG above and in
-   * button-variants.ts — duplicated since CSS can't import a JS/TS
-   * constant, keep in sync if the gradient ever changes.
+   * background/url() CSS coming from the client. Uses a more saturated,
+   * full-spectrum palette than the app's decorative rainbow accents so
+   * the text remains vivid and legible.
    */
   [data-rainbow="true"] {
     background: linear-gradient(
       90deg,
-      #a855f7 12.5%,
-      #3b82f6 37.5%,
-      #22c55e 58.33%,
-      #fdba74 75%,
-      #fca5a5 91.67%
+      #dc2626 0%,
+      #ea580c 16.67%,
+      #ca8a04 33.33%,
+      #16a34a 50%,
+      #0284c7 66.67%,
+      #2563eb 83.33%,
+      #7c3aed 100%
     );
     background-clip: text;
     -webkit-background-clip: text;
@@ -358,7 +359,7 @@
   -webkit-text-fill-color: transparent;
 }
 .rich-text-gradient-swatch-rainbow {
-  background: linear-gradient(90deg, #a855f7 12.5%, #3b82f6 37.5%, #22c55e 58.33%, #fdba74 75%, #fca5a5 91.67%);
+  background: linear-gradient(90deg, #dc2626 0%, #ea580c 16.67%, #ca8a04 33.33%, #16a34a 50%, #0284c7 66.67%, #2563eb 83.33%, #7c3aed 100%);
 }
 .rich-text-gradient-swatch-sunset {
   background: linear-gradient(90deg, #f97316 0%, #ec4899 50%, #a855f7 100%);

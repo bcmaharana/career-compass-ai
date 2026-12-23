@@ -3182,6 +3182,8 @@ export interface components {
              * @constant
              */
             version: 1;
+            /** Background Color */
+            background_color?: string;
             /** Shapes */
             shapes?: components["schemas"]["DiagramShapePayload-Input"][];
             /** Connectors */
@@ -3200,6 +3202,8 @@ export interface components {
              * @constant
              */
             version: 1;
+            /** Background Color */
+            background_color?: string;
             /** Shapes */
             shapes?: components["schemas"]["DiagramShapePayload-Output"][];
             /** Connectors */

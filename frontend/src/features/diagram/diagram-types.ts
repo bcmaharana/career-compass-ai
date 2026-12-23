@@ -81,6 +81,7 @@ export type DiagramLineInput = Omit<DiagramLine, "route"> & { route?: DiagramLin
 
 export interface DiagramDocument {
   version: 1;
+  background_color: string;
   shapes: DiagramShape[];
   connectors: DiagramConnector[];
   lines: DiagramLine[];
@@ -88,9 +89,10 @@ export interface DiagramDocument {
 
 export type DiagramDocumentInput = {
   version: 1;
+  background_color?: string | null;
   shapes?: DiagramShape[];
   connectors?: DiagramConnector[];
   lines?: DiagramLineInput[];
 };
 
-export const EMPTY_DIAGRAM: DiagramDocument = { version: 1, shapes: [], connectors: [], lines: [] };
+export const EMPTY_DIAGRAM: DiagramDocument = { version: 1, background_color: "#ffffff", shapes: [], connectors: [], lines: [] };

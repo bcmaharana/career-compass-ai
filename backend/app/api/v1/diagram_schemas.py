@@ -187,6 +187,7 @@ class DiagramDataPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: Literal[1] = 1
+    background_color: HexColor = Field(default="#ffffff", pattern=_COLOR_PATTERN)
     shapes: list[DiagramShapePayload] = Field(default_factory=list, max_length=200)
     connectors: list[DiagramConnectorPayload] = Field(default_factory=list, max_length=150)
     lines: list[DiagramLinePayload] = Field(default_factory=list, max_length=150)

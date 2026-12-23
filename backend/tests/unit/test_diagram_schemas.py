@@ -42,7 +42,17 @@ def test_diagram_accepts_shapes_and_attached_arrow() -> None:
 
     assert len(diagram.shapes) == 2
     assert diagram.connectors[0].arrow is True
+    assert diagram.background_color == "#ffffff"
 
+
+def test_diagram_background_color_is_validated_and_serialized() -> None:
+    diagram = DiagramDataPayload.model_validate({"background_color": "#a1B2c3"})
+
+    assert diagram.background_color == "#a1B2c3"
+    assert diagram.model_dump(mode="json")["background_color"] == "#a1B2c3"
+
+    with pytest.raises(ValidationError):
+        DiagramDataPayload.model_validate({"background_color": "red"})
 
 def test_diagram_line_routes_default_and_validate() -> None:
     line = {"id": str(uuid4()), "x1": 10, "y1": 20, "x2": 100, "y2": 120}
